@@ -43,7 +43,7 @@ namespace MyDesk
             menu.Items.Add("기본 모니터로 가져오기",null,delegate { Open(true); });
             menu.Items.Add("종료 (USB 대기 포함)",null,delegate { ExitThread(); });
             tray=new NotifyIcon {Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),
-                Text="MyDesk · iPad USB 연결 대기",ContextMenuStrip=menu,Visible=true};
+                Text="MyDesk · iPhone·iPad USB 연결 대기",ContextMenuStrip=menu,Visible=true};
             tray.DoubleClick+=delegate { Open(false); };
             timer.Tick+=delegate { CheckConnection(); };
             CheckConnection();
@@ -60,7 +60,7 @@ namespace MyDesk
                     dashboard=null;
                     if(ending) return;
                     if(!standby.WaitOne(0)) ExitThread();
-                    else tray.Text="MyDesk · iPad USB 연결 대기";
+                    else tray.Text="MyDesk · iPhone·iPad USB 연결 대기";
                 };
             }
             return dashboard;

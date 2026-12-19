@@ -16,6 +16,7 @@ const palette=[ink,blue,green,orange];
 const host=window.chrome?.webview;
 const appIds='hwp excel ppt explorer codex antigravity claude chatgpt obsidian capture calc search calendar browser note taskmgr clipboard clock settings'.split(' ');
 const workApps=['codex','antigravity','claude'];
+const phoneApps=[...workApps,...appIds.filter(id=>!workApps.includes(id))];
 const quickApps=['hwp','excel','ppt',...workApps];
 const shortcuts=[
     [],
@@ -30,13 +31,29 @@ const modes={A:'기본형',B:'버튼 중심',C:'모니터링'};
 const historyData={RAM:[],CPU:[],GPU:[]};
 let config={full:false,displays:[],paths:{},bindable:[]};
 let metrics={},audio=null,seen=new Set(),ai={Codex:{},Claude:{},Antigravity:{}},pending=new Set();
+// spacedesk provides a Windows viewport, so iOS safe-area values are unavailable.
+// Keep the same grid at native resolution and when Windows applies display scaling.
+let forcePhone=false,phone=false,sideways=false;
 function sizeLayout(){
-    const narrow=innerWidth<736 || innerHeight>innerWidth*1.65;
-    const scale=narrow?Math.min(innerWidth/428,innerHeight/926):Math.min(innerWidth/1194,innerHeight/834);
-    document.documentElement.style.setProperty('--ui-scale',Math.max(1,scale).toFixed(4));
-    return narrow;
+    const w=innerWidth,h=innerHeight;
+    if(!w||!h)return false;
+    const ratio=w/h;
+    const landscape=w>=736 && (h<=490 || (ratio>=1.9 && ratio<=2.32) || (forcePhone && w>h));
+    const compact=landscape || forcePhone || w<736 || h>w*1.65;
+    const scale=landscape?Math.min(w/926,h/428):compact?Math.min(w/428,h/926):Math.min(w/1194,h/834);
+    const zoom=Math.max(1,scale);
+    const root=document.documentElement;
+    root.style.setProperty('--ui-scale',zoom.toFixed(4));
+    root.dataset.handset=landscape?'landscape':compact?'portrait':'';
+    root.classList.toggle('phoneTall',compact&&!landscape&&h/zoom>=794);
+    root.classList.toggle('phoneShort',landscape&&h/zoom<408);
+    const changed=phone!==compact||sideways!==landscape;
+    phone=compact;
+    sideways=landscape;
+    return changed;
 }
-let phone=sizeLayout(),mode='A',tab=0,detailKey='',alertId,autoProfile=true,currentApp='';
+sizeLayout();
+let mode='A',tab=0,detailKey='',alertId,autoProfile=true,currentApp='';
 let moving=false,holdUntil=0,lastSample=0;
 const $all=s=>[...document.querySelectorAll(s)];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -281,10 +298,11 @@ function VariantC(){
 function tabs(){return `<nav class="tabs" aria-label="작업 선택">${profiles.map(([t,ic],n)=>`<button data-tab="${n}" aria-pressed="${n===tab}">${icon(ic)}${t}</button>`).join('')}</nav>`}
 
 function grid(quick=false){
-    const count=quick?(phone?3:6):mode==='A'?(phone?9:12):(phone?12:18);
-    const ids=quick?(phone?workApps:quickApps):appIds;
-    const list=quick?ids.map(id=>apps[appIds.indexOf(id)]):actions[tab].concat(tab?apps.slice(0,6):[]);
-    return `<div class="grid ${quick?'quick':''}" style="--cols:${phone?3:quick||mode==='B'?6:4};--rows:${quick?1:phone&&mode==='B'?4:3}">
+    const count=quick?(phone?3:6):phone?(mode==='A'&&!tab?9:12):mode==='A'?12:18;
+    const ids=quick?(phone?workApps:quickApps):phone&&tab===0?phoneApps:appIds;
+    const list=quick||!tab?ids.map(id=>apps[appIds.indexOf(id)]):actions[tab].concat(apps.slice(0,6));
+    const cols=phone?(sideways&&count===12?4:3):quick||mode==='B'?6:4;
+    return `<div class="grid ${quick?'quick':''}" style="--cols:${cols};--rows:${count/cols}">
         ${list.slice(0,count).map(([text,ic,col],n)=>{
             const launch=quick||tab===0||n>=12;
             const id=launch?ids[n>=12&&tab?n-12:n]:shortcuts[tab][n];
@@ -307,8 +325,13 @@ function sound(){
         <input type="range" aria-label="PC 음량" min="0" max="100" value="${volume}" style="--fill:${volume}%" ${enabled?'':'disabled'}><output>${enabled?volume+'%':'—'}</output></div>
         <div class="sep"></div><button class="mic ${mic?'mute':''}" data-media="mic" aria-label="마이크 음소거" aria-pressed="${!!mic}" ${typeof mic==='boolean'?'':'disabled'}>${icon(mic?'offmic':'mic')}</button></div>`;
 }
-function VariantA(){return `<div class="content">${phone?'':status()}<section class="deck">${phone?status():''}${tabs()}${grid()}${sound()}</section></div>`}
-function VariantB(){return `<div class="stack">${strip()}${tabs()}${grid()}${sound()}</div>`}
+function VariantA(){
+    const info=status();
+    const controls=tabs()+grid()+sound();
+    if(sideways)return `<div class="content"><aside class="signals">${info}</aside><section class="deck">${controls}</section></div>`;
+    return `<div class="content">${phone?'':info}<section class="deck">${phone?info:''}${controls}</section></div>`;
+}
+function VariantB(){return sideways?VariantA():`<div class="stack">${strip()}${tabs()}${grid()}${sound()}</div>`}
 
 function render(){
     screenEl.className=phone?'phone':'pad';
@@ -322,7 +345,7 @@ function updateData(){
         const content=row.content.firstElementChild;
         if(content.innerHTML!==el.innerHTML)el.innerHTML=content.innerHTML;
     };
-    if(mode==='B'){
+    if(mode==='B'&&!sideways){
         const parts=document.createElement('template');
         parts.innerHTML=strip();
         for(const node of parts.content.querySelectorAll('[data-detail]'))
@@ -365,12 +388,13 @@ function showDetail(k,refresh=false){
     }else if(k==='pc'){
         title='화면과 앱 설정';
         body=option(config.full?'창으로 돌아가기':'전체화면','data-action="fullscreen"','F11')+
+            option('현재 화면 배치','data-action="phone"',forcePhone?'아이폰 고정':'자동')+
             option('활성 앱에 따라 전환','data-action="auto"',autoProfile?'켜짐':'꺼짐')+
             option('앱 실행 경로','data-detail="apps"')+
             '<div class="metric-label">선택한 화면에서 전체화면으로 열기</div>'+
             config.displays.map(d=>option('화면 '+(d.index+1)+(d.primary?' (기본)':''),'data-display="'+d.index+'"',
             `<span>${d.width} × ${d.height}${d.current?' (현재)':''}</span>`)).join('')+
-            '<p>아이패드나 아이폰을 Windows의 확장 화면으로 연결한 다음 해당 화면을 선택하세요. 화면 폭에 따라 버튼 수가 바뀝니다.</p>'+
+            '<p>Windows에서 확장 화면을 선택하세요. 아이폰에 큰 화면용 버튼이 보이면 위의 현재 화면 배치를 눌러 아이폰으로 고정하세요.</p>'+
             option('작업 표시줄 알림 영역으로 숨기기','data-action="tray"')+
             '<p>좌우 방향키로 배치를 바꿀 수 있습니다. MyDesk는 A형으로 시작합니다.</p>';
     }else if(k==='apps'){
@@ -453,6 +477,10 @@ function showDetail(k,refresh=false){
 function handleMessage({data:m}){
     switch(m.type){
         case 'config':
+            if(forcePhone&&config.displays.find(d=>d.current)?.index!==m.displays.find(d=>d.current)?.index){
+                forcePhone=false;
+                if(sizeLayout())render();
+            }
             config=m;
             applyTheme(m.theme);
             $('.screenTool').innerHTML=icon(config.full?'collapse':'expand');
@@ -536,6 +564,11 @@ document.addEventListener('click',event=>{
     else if(d.bind)send('bind',d.bind);
     else if(d.unbind)send('unbind',d.unbind);
     else if(d.limits)send('limits',d.limits);
+    else if(d.action==='phone'){
+        forcePhone=!forcePhone;
+        if(sizeLayout())render();
+        showDetail('pc',true);
+    }
     else if(d.action==='auto'){autoProfile=!autoProfile;showDetail('pc',true)}
     else if(d.action||d.display!=null){dialog.close();send(d.action||'display',d.display)}
     else if('close' in d)dialog.close();
@@ -563,8 +596,7 @@ document.addEventListener('keydown',e=>{
     }
 });
 window.addEventListener('resize',()=>{
-    const next=sizeLayout();
-    if(phone!==next){phone=next;render()}
+    if(sizeLayout())render();
 });
 setInterval(()=>{
     $('.time').textContent=clock();

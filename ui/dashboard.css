@@ -582,3 +582,84 @@ main{zoom:var(--ui-scale,1);height:calc(100dvh / var(--ui-scale,1))}
  *{transition:none!important}
 }
 
+/* Windows renders under the camera housing and home gesture area on a full phone display. */
+/* Keep phone hit boxes fixed during presses, including the active touch delay. */
+.phone button:active,html[data-handset="portrait"] #info button:active,
+html[data-handset="landscape"] #info button:active{transform:none}
+.phoneTall main.phone{--gap:10px;padding-top:44px;padding-bottom:34px}
+.phoneTall .phone header{padding-top:0;min-height:50px}
+.phoneTall .phone .media .before,.phoneTall .phone .media .transport{display:flex}
+.phoneTall .phone .media{gap:3px;padding-inline:6px}
+.phoneTall .media button{width:44px}
+.phoneTall .media .sep{display:none}
+.phoneTall .phone .key .appMark{height:38px;width:auto}
+.phoneTall .phone .key[data-shortcut] svg{height:30px;width:30px}
+.phoneTall #info{max-height:calc(100dvh / var(--ui-scale) - 108px)}
+.phoneTall #toast{bottom:42px}
+.phone .key[data-shortcut] svg{max-height:42%}
+.phone .key[data-shortcut]{gap:3px}
+.phone .grid:has([data-shortcut]){row-gap:6px}
+.phone .matrix .modelLine>span:first-child{padding-left:0}
+.phone .brand .chev{width:16px;height:16px;margin-left:0}
+.phone ~ #info{padding-inline:16px}
+.phone ~ #info .close{flex:none}
+.phone ~ #info .lead{border-bottom:1px solid var(--line)}
+
+/* A wide phone uses the left rail for live readings and the right hand for controls. */
+[data-handset="landscape"] main.phone{
+  --gap:9px;--pad:50px;--rail:43%;min-height:366px;max-width:1060px;
+  padding:6px var(--pad) 24px;
+}
+[data-handset="landscape"] .phone header{min-height:50px;padding:0;gap:12px}
+[data-handset="landscape"] .phone .layout button{padding-inline:10px;gap:6px}
+[data-handset="landscape"] .phone .layout button span{display:inline;font-size:13px}
+[data-handset="landscape"] .phone .time{display:inline;font-size:16px;padding-left:0;min-width:56px}
+[data-handset="landscape"] .phone .headgroup .screenTool{display:flex}
+[data-handset="landscape"] .phone .content,[data-handset="landscape"] .phone .stack{
+  display:grid;grid-template-columns:minmax(0,var(--rail)) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);gap:14px;min-height:0
+}
+.signals{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+.signals .phoneMeter{flex:1;min-height:62px;grid-template-columns:1fr 1fr;gap:var(--gap)}
+.signals .phoneMeter button{min-height:0;padding:8px 14px 0}
+.signals .phoneMeter .trace{height:26%;margin-bottom:10px}
+.signals .matrix{min-height:232px;padding:6px 0}
+.signals .matrix .models{min-height:106px;gap:3px}
+[data-handset="landscape"] .phone .matrix,[data-handset="landscape"] .phone .models{
+  --rails:minmax(0,1.4fr) repeat(2,minmax(0,1fr))
+}
+[data-handset="landscape"] .phone .matrix :is(.ai,.matrixTop){padding-inline:14px}
+[data-handset="landscape"] .phone .matrix :is(.ai,.modelLine,.matrixTop){column-gap:8px}
+[data-handset="landscape"] .phone .tabs{padding:2px}
+[data-handset="landscape"] .phone .tabs svg{display:block}
+[data-handset="landscape"] .phone .grid{gap:8px}
+[data-handset="landscape"] .phone .key{font-size:13px;gap:3px;border-radius:13px}
+[data-handset="landscape"] .phone .key :is(.appMark,svg:not(.taskBadge)){width:29px;height:29px;max-height:48%}
+[data-handset="landscape"] .phone .key .taskBadge{left:7px;top:7px;width:12px;height:12px}
+[data-handset="landscape"] .phone .key .lamp{top:10px;right:10px}
+[data-handset="landscape"] .phone .media{min-height:50px;padding:2px 6px;gap:4px}
+[data-handset="landscape"] .phone .media :is(.before,.transport){display:flex}
+[data-handset="landscape"] .phone .media button{width:44px}
+[data-handset="landscape"] .phone .stack{grid-template-rows:minmax(0,1fr) 78px;row-gap:var(--gap)}
+[data-handset="landscape"] .phone .stack .matrix{grid-column:1;grid-row:1/3;min-height:0;justify-content:space-around}
+[data-handset="landscape"] .phone .monitor{grid-column:2;grid-row:1;min-height:0;gap:var(--gap)}
+[data-handset="landscape"] .phone .monitor .ram{min-height:0;padding-top:8px}
+[data-handset="landscape"] .phone .monitor .duo{min-height:0}
+[data-handset="landscape"] .phone .monitor .meter{padding-top:6px}
+[data-handset="landscape"] .phone .quick{grid-column:2;min-height:0}
+[data-handset="landscape"] #info{max-height:calc(100dvh / var(--ui-scale) - 54px)}
+[data-handset="landscape"] #toast{bottom:28px}
+.phoneShort main.phone{--pad:44px;--gap:6px;--rail:44%;padding-top:2px;padding-bottom:21px}
+.phoneShort .phone .signals .matrix{min-height:222px;padding-block:3px}
+.phoneShort .phone .signals .matrix .models{min-height:98px;padding-block:2px}
+.phoneShort .signals .phoneMeter{min-height:46px}
+.phoneShort .signals .phoneMeter .trace{height:18%;margin-bottom:7px}
+.phoneShort .phone .tabs button svg,.phoneShort .phone header .layout span{display:none}
+.phoneShort .phone .stack .monitor .trace{height:17%;margin-bottom:8px}
+.phoneShort .phone .stack .monitor .ram .num{font-size:27px}
+.phoneShort .phone .stack .monitor .meter .num{font-size:21px}
+.phoneShort .phone .deck .key .appMark{height:23px}
+.phoneShort .phone .deck .key{gap:1px}
+.phoneShort .phone .deck .grid{gap:5px}
+.phoneShort .phone .deck .tabs button{font-size:13px}
+

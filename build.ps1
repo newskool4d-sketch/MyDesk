@@ -71,7 +71,7 @@ foreach($doc in @('README.md','THIRD-PARTY.md')){
  if(Test-Path -LiteralPath $doc){Copy-Item -LiteralPath $doc -Destination $dest -Force}
 }
 if($Package){
- $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.1.9-win-x64.zip'
+ $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.2.0-win-x64.zip'
  if(Test-Path -LiteralPath $archive){throw 'Archive already exists. Preserve it and increment the release version.'}
  Compress-Archive -LiteralPath $dest -DestinationPath $archive -CompressionLevel Optimal
  Get-FileHash -LiteralPath $archive

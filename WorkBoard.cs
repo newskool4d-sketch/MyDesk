@@ -316,7 +316,7 @@ namespace MyDesk
         void DrawPreview(Graphics g,Rectangle r,Item win,TaskSnapshot snap)
         {
             Box(g,r,frameBackground,22);
-            int m=U(17), top=r.Y+U(11), btn=U(42);
+            int m=U(17), top=r.Y+U(11), btn=U(44);
             string heading=win==null?"작업창":(win.Ide?"Antigravity IDE":"창 "+(windows.IndexOf(win)+1))+"   ·   "+win.Title;
             int tools=windows.Count>1?U(100):0;
             Line(g,heading,new Rectangle(r.X+m,top,r.Width-2*m-tools,btn),15,frameText,true);
@@ -345,7 +345,7 @@ namespace MyDesk
             Box(g,new Rectangle(r.X+m-U(4),y+U(15),U(16),U(16)),Color.FromArgb(35,dot),8);
             Line(g,caption,new Rectangle(r.Left+m+U(15),y,r.Width-U(145),U(44)),12,frameCaption);
             if(PreviewActive){
-                var area=new Rectangle(r.Right-U(115),y,U(102),U(43));
+                var area=new Rectangle(r.Right-U(115),y,U(102),U(44));
                 Line(g,zoom?"목록 보기":"확대 보기",area,13,frameText,true,true);
                 Hit(area,Toggle);
             }
@@ -359,8 +359,13 @@ namespace MyDesk
             hits.Clear();
             int w=ClientSize.Width,h=ClientSize.Height;
             bool narrow=w<.96*h || w<680;
-            scale=Math.Max(.77f,Math.Min(w/(narrow?428f:1194f),h/(narrow?926f:834f)));
-            int m=U(narrow?13:24),gap=U(16),btn=U(48),b=U(narrow?86:128),y=U(narrow?16:24);
+            // Layout in physical pixels, matching the WebView phone proportions.
+            bool landscape=w>=736 && (h<=490 || (w>=h*1.9 && w<=h*2.32));
+            bool portrait=narrow && h>=w*1.85;
+            scale=Math.Max(.77f,landscape?Math.Min(w/926f,h/428f):
+                Math.Min(w/(narrow?428f:1194f),h/(narrow?926f:834f)));
+            int m=U(landscape?50:narrow?13:24),gap=U(landscape?12:16),btn=U(48);
+            int b=U(narrow?86:128),y=U(landscape?6:portrait?47:narrow?16:24);
             var homeBounds=new Rectangle(m,y,b,btn);
             if(home.Bounds!=homeBounds)home.Bounds=homeBounds;
             string back=narrow?"‹  홈":"‹  MyDesk";
@@ -376,8 +381,8 @@ namespace MyDesk
             string state=win==null?"창 없음":win.Minimized?"최소화":snap==null?"확인 중":snap.Status;
             if(!narrow) Badge(g,new Rectangle(w-m-b-U(118),y+U(7),U(102),U(34)),state);
             Button(g,new Rectangle(w-m-b,y,b,btn),win==null?"앱 실행":"PC에서 열기",OpenOnPc,true);
-            y+=btn+U(narrow?16:24);
-            int bottom=h-m-(message.Length>0?U(36):0);
+            y+=btn+U(landscape?8:narrow?16:24);
+            int bottom=h-(portrait?U(34):landscape?U(24):m)-(message.Length>0?U(36):0);
             int split=narrow?y+(int)((bottom-y)*.436):w-m-Math.Min(U(386),(int)(w*.364));
             var frame=new Rectangle(m,y,(zoom||narrow?w-m:split-gap)-m,(zoom||!narrow?bottom:split)-y);
             DrawPreview(g,frame,win,snap);

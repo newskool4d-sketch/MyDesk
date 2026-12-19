@@ -15,8 +15,8 @@ using Timer = System.Windows.Forms.Timer;
 
 [assembly: AssemblyTitle("MyDesk")]
 [assembly: AssemblyProduct("MyDesk")]
-[assembly: AssemblyVersion("0.1.9.0")]
-[assembly: AssemblyFileVersion("0.1.9.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
 
 namespace MyDesk
 {
@@ -30,7 +30,7 @@ namespace MyDesk
             Application.SetCompatibleTextRenderingDefault(false);
             try
             {
-                if(!verify) return DesktopSession.Run(args.Length==1 && args[0]=="--wait-ipad");
+                if(!verify) return DesktopSession.Run(args.Length==1 && (args[0]=="--wait-ipad" || args[0]=="--wait-ios"));
                 using (var window = new Dashboard(true)) {
                     Application.Run(window);
                     return window.Verified ? 0 : 1;
@@ -202,10 +202,13 @@ namespace MyDesk
             }
             WindowState=FormWindowState.Normal;
             if(expand) {
+                // The iPhone landscape display can be shorter than the desktop window minimum.
+                MinimumSize=Size.Empty;
                 FormBorderStyle=FormBorderStyle.None;
                 Bounds=screen.Bounds;
             } else {
                 FormBorderStyle=FormBorderStyle.Sizable;
+                MinimumSize=new Size(338,495);
                 var area=screen.WorkingArea;
                 var size=new Size(Math.Min(area.Width,1194),Math.Min(area.Height,834));
                 var target=new Rectangle(area.Left+(area.Width-size.Width)/2,area.Top+(area.Height-size.Height)/2,size.Width,size.Height);

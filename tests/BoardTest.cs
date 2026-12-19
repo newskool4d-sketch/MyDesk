@@ -88,6 +88,8 @@ class BoardTest
                 Console.WriteLine("Board ready");
                 Application.DoEvents();PaintFixture(board);
                 Check(board.PreviewActive,"live DWM preview");
+                board.Size=new Size(926,428);PaintFixture(board);Check(board.PreviewActive,"phone landscape");
+                board.Size=new Size(2778,1284);PaintFixture(board);Check(board.PreviewActive,"phone landscape 3x");
                 board.Size=new Size(428,926);PaintFixture(board);Check(board.PreviewActive,"portrait");
                 item.Minimized=true;PaintFixture(board);Check(!board.PreviewActive,"minimized");
                 board.Close();

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -30,10 +32,58 @@ namespace MyDesk
         [DllImport("cfgmgr32.dll", CharSet=CharSet.Unicode)]
         static extern int CM_Get_Device_ID_List(string filter, [Out] char[] list, int length, int flags);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct PropertyKey
+        {
+            internal Guid format;
+            internal uint id;
+        }
+
+        [DllImport("cfgmgr32.dll", CharSet=CharSet.Unicode)]
+        static extern int CM_Locate_DevNode(out uint node, string instance, uint flags);
+
+        [DllImport("cfgmgr32.dll", ExactSpelling=true)]
+        static extern int CM_Get_Parent(out uint parent, uint node, uint flags);
+
+        [DllImport("cfgmgr32.dll", ExactSpelling=true)]
+        static extern int CM_Get_DevNode_PropertyW(uint node, ref PropertyKey key, out uint type,
+            [Out] byte[] buffer, ref uint bytes, uint flags);
+
+        // Resolve the composite USB device, not a user-editable friendly name.
+        static string UsbProduct(string instance)
+        {
+            uint node,parent,type;
+            if(CM_Locate_DevNode(out node,instance,0)!=0 || CM_Get_Parent(out parent,node,0)!=0)
+                return null;
+            // DEVPKEY_Device_BusReportedDeviceDesc (devpkey.h), DEVPROP_TYPE_STRING.
+            var key=new PropertyKey { format=new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"), id=4 };
+            var data=new byte[256];
+            uint bytes=(uint)data.Length;
+            if(CM_Get_DevNode_PropertyW(parent,ref key,out type,data,ref bytes,0)!=0 ||
+                type!=0x12 || bytes<2 || bytes>data.Length || bytes%2!=0) return null;
+            return Encoding.Unicode.GetString(data,0,(int)bytes).TrimEnd('\0').Trim();
+        }
+
         internal static bool IsIpad(string id)
         {
             // This iPad Pro's USB data interface. Never save the serial suffix.
             return id.StartsWith(@"USB\VID_05AC&PID_12AB&MI_00\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsIosInterface(string id, Func<string,string> product)
+        {
+            if(String.IsNullOrEmpty(id)) return false;
+            if(IsIpad(id)) return true;
+            // Check one interface per device. Never infer the model from an Apple PID alone.
+            const RegexOptions options=RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            if(!Regex.IsMatch(id,@"\AUSB\\VID_05AC&PID_[0-9A-F]{4}&MI_00\\[^\\]+\z",options)) return false;
+            return Regex.IsMatch(product(id) ?? "",@"\A(?:Apple )?iPhone(?: 13 Pro Max)?\z",options);
+        }
+
+        internal static bool HasSingleDevice(IEnumerable<string> ids, Func<string,string> product)
+        {
+            // A single viewer cannot be attributed to either of two connected iOS devices.
+            return ids.Where(id=>IsIosInterface(id,product)).Take(2).Count()==1;
         }
 
         internal static bool UsbPresent()
@@ -43,7 +93,7 @@ namespace MyDesk
             if(CM_Get_Device_ID_List_Size(out length, "USB", presentUsb)!=0 || length<2) return false;
             var data=new char[length];
             if(CM_Get_Device_ID_List("USB", data, length, presentUsb)!=0) return false;
-            return new string(data).Split('\0').Any(IsIpad);
+            return HasSingleDevice(new string(data).Split('\0'),UsbProduct);
         }
 
         internal static bool UsbEnabled()
@@ -75,13 +125,14 @@ namespace MyDesk
             var names=Adapters().ToArray();
             if(names.Length!=1) return null;
             var screens=Screen.AllScreens.Where(s=>!s.Primary).ToArray();
-            var target=SelectTarget(names,screens.Select(s=>s.DeviceName).ToArray(),UsbEnabled(),UsbPresent());
+            bool enabled=UsbEnabled();
+            var target=SelectTarget(names,screens.Select(s=>s.DeviceName).ToArray(),enabled,enabled && UsbPresent());
             return screens.FirstOrDefault(s=>s.DeviceName==target);
         }
     }
 
     // Require two consecutive, matching observations. A manual close or move
-    // cannot trigger a new launch until the iPad disconnects and returns.
+    // cannot trigger a new launch until the device disconnects and returns.
     internal sealed class ConnectionState
     {
         string previous;
