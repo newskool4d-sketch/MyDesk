@@ -1,0 +1,10 @@
+dist/
+obj/
+test-output/
+.hallmark/
+node_modules/
+.vs/
+.env
+.env.*
+*.log
+*.user
