@@ -20,8 +20,9 @@ try {
         $used = $window.used_percentage
         $reset = $window.resets_at
         if (-not ($used -is [int] -or $used -is [long] -or $used -is [double] -or $used -is [decimal])) { continue }
-        if (-not ($reset -is [int] -or $reset -is [long])) { continue }
-        if ($used -lt 0 -or $used -gt 100 -or [double]::IsNaN($used) -or $reset -le $now -or $reset -gt 253402300799) { continue }
+        $undated = $spec.Prefix -eq 'short' -and $null -eq $reset -and $window.PSObject.Properties.Name -contains 'resets_at'
+        if (-not $undated -and (-not ($reset -is [int] -or $reset -is [long]) -or $reset -le $now -or $reset -gt 253402300799)) { continue }
+        if ($used -lt 0 -or $used -gt 100 -or [double]::IsNaN($used)) { continue }
         $snapshot[$spec.Prefix + 'Used'] = $used
         $snapshot[$spec.Prefix + 'Reset'] = $reset
         $lines += ('{0} {1:0.#}% left' -f $spec.Title, (100 - $used))

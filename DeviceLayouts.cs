@@ -13,6 +13,9 @@ namespace MyDesk
             internal string Mode="A";
             internal string Theme;
             internal bool ForcePhone;
+            internal int TextSize=100;
+            internal string Face="system";
+            internal string Favorites="";
         }
 
         readonly string folder;
@@ -26,7 +29,9 @@ namespace MyDesk
         {
             this.folder=folder;
             Device="pc";
-            cache.Add("pc",new Layout {Theme=dark?"dark":"light"});
+            var pc=new Layout {Theme=dark?"dark":"light"};
+            ReadPreferences("pc",pc);
+            cache.Add("pc",pc);
         }
 
         static bool Valid(string mode,string theme,string shape)
@@ -48,6 +53,7 @@ namespace MyDesk
                     layout.Theme=data[2];
                     layout.ForcePhone=data[3]=="phone";
                 }
+                ReadPreferences(next,layout);
                 cache.Add(next,layout);
             }
             Device=next;
@@ -59,17 +65,61 @@ namespace MyDesk
         {
             if(revision!=Revision || !Valid(mode,theme,shape))return false;
             var previous=Current;
-            cache[Device]=new Layout {Mode=mode,Theme=theme,ForcePhone=shape=="phone"};
+            cache[Device]=new Layout {Mode=mode,Theme=theme,ForcePhone=shape=="phone",
+                TextSize=previous.TextSize,Face=previous.Face,Favorites=previous.Favorites};
             if(Device!="pc") WriteSmall(folder,"layout-"+Device+".txt","v1|"+mode+"|"+theme+"|"+shape);
             else if(previous.Theme!=theme) WriteSmall(folder,"theme.txt",theme);
             return true;
         }
 
-        internal static string ReadSmall(string dir,string file)
+        static bool ValidText(int size,string face)
+        {
+            return (size==90 || size==100 || size==110 || size==120) &&
+                (face=="system" || face=="gothic" || face=="serif" || face=="mono");
+        }
+        static readonly HashSet<string> FavoriteIds=new HashSet<string>(
+            "hwp excel ppt explorer codex antigravity claude chatgpt obsidian capture calc search calendar browser note taskmgr clipboard clock settings".Split(' '));
+        static bool ValidFavorites(string ids)
+        {
+            if(ids==null || ids.Length>240)return false;
+            if(ids=="")return true; // Use the original order for each layout.
+            var seen=new HashSet<string>();
+            foreach(var id in ids.Split(','))if(!FavoriteIds.Contains(id) || !seen.Add(id))return false;
+            return true;
+        }
+        internal bool SaveFavorites(string revision,string ids)
+        {
+            if(revision!=Revision || !ValidFavorites(ids))return false;
+            WriteSmall(folder,"favorites-"+Device+".txt","v1|"+ids);
+            Current.Favorites=ids;
+            return true;
+        }
+        void ReadPreferences(string device,Layout layout)
+        {
+            string order=ReadSmall(folder,"favorites-"+device+".txt",256);
+            if(order.StartsWith("v1|",StringComparison.Ordinal) && ValidFavorites(order.Substring(3)))
+                layout.Favorites=order.Substring(3);
+            var data=ReadSmall(folder,"text-"+device+".txt").Split('|');
+            int size;
+            if(data.Length==3 && data[0]=="v1" && Int32.TryParse(data[1],out size) && ValidText(size,data[2])){
+                layout.TextSize=size;
+                layout.Face=data[2];
+            }
+        }
+        internal bool SaveText(string revision,int size,string face)
+        {
+            if(revision!=Revision || !ValidText(size,face))return false;
+            WriteSmall(folder,"text-"+Device+".txt","v1|"+size+"|"+face);
+            Current.TextSize=size;
+            Current.Face=face;
+            return true;
+        }
+
+        internal static string ReadSmall(string dir,string file,int limit=64)
         {
             try {
                 var info=new FileInfo(Path.Combine(dir,file));
-                if(info.Exists && info.Length<=64)return File.ReadAllText(info.FullName,Encoding.UTF8).Trim();
+                if(info.Exists && info.Length<=limit)return File.ReadAllText(info.FullName,Encoding.UTF8).Trim();
             } catch(IOException) {}
               catch(UnauthorizedAccessException) {}
               catch(System.Security.SecurityException) {}

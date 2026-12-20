@@ -122,5 +122,33 @@ function inspect(){
         assert.equal(await el('.key').count(),6);
         console.log('Phone layouts',cases,'failed',errors.length,JSON.stringify(errors).slice(0,1800));
         assert.equal(errors.length,0);
+        // Test the largest type setting in the real embedded USB page on phones and tablets.
+        let enlarged=0;
+        await page.evaluate(readings);
+        for(const [width,height] of [[428,926],[926,428],[390,844],[844,390],[812,375],[1194,834],[834,1194],[1024,768],[768,1024]]){
+            await page.setViewportSize({width,height});
+            const device=Math.min(width,height)<500?'iphone':'ipad';
+            for(const face of ['system','mono','serif','gothic'])for(const mode of ['A','B','C']){
+                const layout={device,mode,revision:String(++enlarged),size:120,face};
+                const issues=await page.evaluate(async layout=>{
+                    receive({type:'config',theme:'dark',full:true,displays:[{index:1,current:true}],bindable:[],paths:{},layout});
+                    const now=Math.floor(Date.now()/1000);
+                    receive({type:'limits',id:'claude',value:{updated:now,shortLeft:100,
+                        shortReset:layout.face==='mono'?now+12480:null,shortMinutes:300,weekLeft:45,weekReset:now+414000}});
+                    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                    const bad=[];
+                    for(const b of document.querySelectorAll('main button,main input,.periodCell,.quota,.resetTime,.key>span:last-child,.matrix,.modelLine,.media')){
+                        const r=b.getBoundingClientRect();if(!r.width)continue;
+                        if(r.left<-1||r.right>innerWidth+1||r.top<0||r.bottom>innerHeight+1||
+                           b.scrollWidth>b.clientWidth+2||b.scrollHeight>b.clientHeight+3||
+                           (b.matches('.layout button')&&(r.width<43.8||r.height<43.8)))bad.push([b.className,b.innerText.slice(0,28),b.clientWidth,b.scrollWidth,b.clientHeight,b.scrollHeight]);
+                    }
+                    return bad;
+                },layout);
+                if(issues.length)errors.push([width,height,face,mode,issues]);
+            }
+        }
+        console.log('USB large type',enlarged,'failed',errors.length,JSON.stringify(errors.slice(0,3)));
+        assert.equal(errors.length,0);
     }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

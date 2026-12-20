@@ -101,13 +101,13 @@ function saveQuota(key,value){
     quotaErrors[key]=String(value.reason||'');
     // A successful weekly-only response is authoritative. Do not resurrect
     // a previous short window from an older plan or account.
-    const weeklyOnly=!value.reason&&valid(value.weekLeft,value.weekReset)!==null&&valid(value.shortLeft,value.shortReset)===null;
+    const weeklyOnly=!value.reason&&valid(value.weekLeft,value.weekReset)!==null&&shortValue(key,value)===null;
     for(const slot of ['short','week']){
         if(slot==='short'&&weeklyOnly)continue;
         const left=slot+'Left',reset=slot+'Reset',updated=slot+'Updated';
-        const fresh=valid(value[left],value[reset])!==null;
+        const fresh=(slot==='short'?shortValue(key,value):valid(value[left],value[reset]))!==null;
         const source=fresh?value:old;
-        if(valid(source[left],source[reset])===null)continue;
+        if((slot==='short'?shortValue(key,source):valid(source[left],source[reset]))===null)continue;
         next[left]=source[left];next[reset]=source[reset];
         next[updated]=fresh?value.updated:old[updated];
         next[slot+'Cached']=!fresh;
@@ -120,6 +120,7 @@ function saveQuota(key,value){
 function scheduleExpiry(){
     clearTimeout(expiryTimer);
     const times=Object.values(ai).flatMap(q=>[q.shortReset,q.weekReset]).filter(t=>t>unix());
+    if(ai.Claude.shortReset===null&&ai.Claude.shortUpdated+300>unix())times.push(ai.Claude.shortUpdated+300);
     const model=ai.Antigravity;
     for(const row of modelRows(model)){
         if(row.reset)times.push(row.reset);
@@ -127,8 +128,14 @@ function scheduleExpiry(){
     }
     if(times.length)expiryTimer=setTimeout(()=>{updateData();scheduleExpiry()},Math.min(2147483647,Math.ceil((Math.min(...times)-unix())*1000)+5));
 }
+function shortValue(key,q){
+    const captured=q.shortUpdated??q.updated;
+    if(key==='Claude'&&q.shortReset===null&&Number.isFinite(captured)&&captured<=unix()+60)
+        return valid(q.shortLeft,captured+300);
+    return valid(q.shortLeft,q.shortReset);
+}
 function quotaState(key){
-    const q=ai[key],a=valid(q.shortLeft,q.shortReset),b=valid(q.weekLeft,q.weekReset);
+    const q=ai[key],a=shortValue(key,q),b=valid(q.weekLeft,q.weekReset);
     const data=a!==null||b!==null,err=quotaErrors[key],busy=pending.has(key.toLowerCase());
     const cached=(a!==null&&q.shortCached)||(b!==null&&q.weekCached);
     const updated=Math.max(a===null?0:q.shortUpdated||0,b===null?0:q.weekUpdated||0);
@@ -241,10 +248,11 @@ function tickResets(){
     }
 }
 // A missing period never contributes a zero or a reset time.
-function quotaValue(v,period,reset){
-    if(!Number.isFinite(v))return '<span class="periodCell absent" aria-label="확인할 수 없음">—</span>';
+function quotaValue(v,period,reset,showPeriod=false){
+    const hint=showPeriod?'<small aria-hidden="true">'+period+'</small> ':'';
+    if(!Number.isFinite(v))return '<span class="periodCell absent" aria-label="'+period+' 미확인"><span>'+hint+'—</span></span>';
     const number=v>0&&v<1?'&lt;1%':v>99&&v<100?'&gt;99%':percent(v);
-    return `<span class="periodCell"><span class="spoken">${period} 잔여 </span><strong>${number}</strong>
+    return `<span class="periodCell"><span class="spoken">${period} 잔여 </span><strong>${hint}${number}</strong>
         <span class="level" aria-hidden="true"><i style="--portion:${v/100}"></i></span>${resetTime(reset)}</span>`;
 }
 function quotaHeader(){
@@ -270,14 +278,15 @@ function quota(key,wide=false){
     }
     if(wide){
         const compact=mode==='B';
-        const content=[[a,compact?'단기':shortLabel(q),q.shortReset],[b,'주간',q.weekReset]]
-            .filter(([v])=>v!==null)
-            .map(([v,p,reset])=>`<span class="quota"><span class="periodName">${p}${compact?'':' 잔여'}</span>
+        const content=[[a,key==='Claude'?'5시간':compact?'단기':shortLabel(q),q.shortReset],[b,'주간',q.weekReset]]
+            .filter(([v,p])=>v!==null||key==='Claude'&&p==='5시간')
+            .map(([v,p,reset])=>v===null?'<span class="quota"><span class="periodName">5시간</span><strong>—</strong><span class="resetTime">미확인</span></span>':
+                `<span class="quota"><span class="periodName">${p}${compact?'':' 잔여'}</span>
                 <strong>${percent(v)}</strong>${resetTime(reset)}${compact?'':bar(v)}</span>`).join('');
         return start+`<span class="modelHead">${title}${age}</span>
             <span class="wideNumbers">${content||'—'}</span></button>`;
     }
-    return start+`<span class="service">${title}${age}</span>${quotaValue(a,shortLabel(q),q.shortReset)}${quotaValue(b,'주간',q.weekReset)}</button>`;
+    return start+`<span class="service">${title}${age}</span>${quotaValue(a,key==='Claude'?'5시간':shortLabel(q),q.shortReset,key==='Claude')}${quotaValue(b,'주간',q.weekReset)}</button>`;
 }
 function matrix(){
     return `<div class="matrix">${quotaHeader()}${quota('Codex')}${quota('Claude')}${quota('Antigravity')}</div>`;
@@ -298,9 +307,25 @@ function VariantC(){
 }
 function tabs(){return `<nav class="tabs" aria-label="작업 선택">${profiles.map(([t,ic],n)=>`<button data-tab="${n}" aria-pressed="${n===tab}">${icon(ic)}${t}</button>`).join('')}</nav>`}
 
+function favoriteSlots(quick){
+    return quick?(phone?3:6):phone?(mode==='A'&&!tab?9:12):mode==='A'?12:18;
+}
+function editFavorites(){
+    const order=phone?phoneApps:appIds;
+    const catalog=order.map(id=>{
+        const [label,ic]=apps[appIds.indexOf(id)];
+        return {id,label,icon:appIcon(ic)};
+    });
+    const {revision,favorites}=config.layout||{};
+    dialog.close();
+    MyDeskFavorites.open(catalog,favorites?favorites.split(','):[],favoriteSlots(mode==='C'),ids=>{
+        send('favorites',ids.join(','),{revision});
+    });
+}
 function grid(quick=false){
-    const count=quick?(phone?3:6):phone?(mode==='A'&&!tab?9:12):mode==='A'?12:18;
-    const ids=quick?(phone?workApps:quickApps):phone&&tab===0?phoneApps:appIds;
+    const count=favoriteSlots(quick);
+    const saved=config.layout?.favorites;
+    const ids=(quick||!tab)&&saved?saved.split(','):quick?(phone?workApps:quickApps):phone&&tab===0?phoneApps:appIds;
     const list=quick||!tab?ids.map(id=>apps[appIds.indexOf(id)]):actions[tab].concat(apps.slice(0,6));
     const cols=phone?(sideways&&count===12?4:3):quick||mode==='B'?6:4;
     return `<div class="grid ${quick?'quick':''}" style="--cols:${cols};--rows:${count/cols}">
@@ -387,7 +412,7 @@ function showDetail(k,refresh=false){
     let title=k,body='';
     if(k==='library'){
         title='전체 앱';
-        body='<div class="library">'+apps.map(([text,ic,color],n)=>{
+        body=option('즐겨찾기 편집','data-edit-favorites')+'<div class="library">'+apps.map(([text,ic,color],n)=>{
             const id=appIds[n];
             const attr=workApps.includes(id)?`data-work="${id}" aria-label="${text} 작업창 보기"`:`data-launch="${id}"`;
             return `<button ${attr} style="--accent:${color}">${appIcon(ic)}${text}</button>`;
@@ -396,6 +421,7 @@ function showDetail(k,refresh=false){
         title='화면과 앱 설정';
         const device={iphone:'아이폰',ipad:'아이패드'}[config.layout?.device];
         body=(device?line('배치와 테마 자동 저장',device+' · '+mode+'형'):'')+
+            option('즐겨찾기 편집','data-edit-favorites')+MyDeskText.picker()+
             option(config.full?'창으로 돌아가기':'전체화면','data-action="fullscreen"','F11')+
             option('현재 화면 배치','data-action="phone"',forcePhone?'아이폰 고정':'자동')+
             option('활성 앱에 따라 전환','data-action="auto"',autoProfile?'켜짐':'꺼짐')+
@@ -455,8 +481,8 @@ function showDetail(k,refresh=false){
         title=k+' 사용 한도';
         body=line('프로세스',seen.has(id)?'실행 중':'감지되지 않음')+
             line('조회 상태',label)+
-            (a===null&&b!==null?'':line(shortLabel(q)+' 잔여',a===null?'미확인':percent(a)))+
-            (a!==null?line('단기 초기화까지',resetLabel(q.shortReset,unix()))+(q.shortCached?line('단기 이전 값 확인',checkedAt(q.shortUpdated)):''):'')+
+            (a===null&&b!==null&&k!=='Claude'?'':line((k==='Claude'?'5시간':shortLabel(q))+' 잔여',a===null?'미확인':percent(a)))+
+            (a!==null?line((k==='Claude'?'5시간 한도':'단기')+' 초기화까지',q.shortReset===null?'시각 미제공':resetLabel(q.shortReset,unix()))+(q.shortCached?line('단기 이전 값 확인',checkedAt(q.shortUpdated)):''):'')+
             line('주간 잔여',b===null?'미확인':percent(b))+
             (b!==null?line('주간 초기화까지',resetLabel(q.weekReset,unix()))+(q.weekCached?line('주간 이전 값 확인',checkedAt(q.weekUpdated)):''):'')+
             (!cached||updated&&(q.shortCached!==q.weekCached)?line('마지막 확인',checkedAt(updated)):'')+
@@ -488,8 +514,11 @@ function handleMessage({data:m}){
         case 'config': {
             const changed=m.layout && (m.layout.revision!==config.layout?.revision || m.layout.device!==config.layout?.device);
             const moved=config.displays.find(d=>d.current)?.index!==m.displays.find(d=>d.current)?.index;
+            const reordered=m.layout?.favorites!==config.layout?.favorites;
             config=m;
+            if(m.layout)MyDeskText.apply(m.layout.size,m.layout.face);
             if(changed){
+                MyDeskFavorites.close();
                 if(dialog.open)dialog.close();
                 moving=false;
                 tab=0;
@@ -497,7 +526,7 @@ function handleMessage({data:m}){
                 forcePhone=m.layout.forcePhone===true;
             }else if(!m.layout&&moved)forcePhone=false;
             applyTheme(m.theme);
-            if(sizeLayout()||changed)render();
+            if(sizeLayout()||changed||reordered)render();
             $('.screenTool').innerHTML=icon(config.full?'collapse':'expand');
             if(dialog.open&&['pc','apps'].includes(detailKey))showDetail(detailKey,true);
             break;
@@ -556,6 +585,10 @@ dialog.addEventListener('close',()=>{
     if(detailKey==='library')dialog.replaceChildren();
     detailKey='';
 });
+MyDeskText.onChange(()=>{
+    if(config.layout)send('typography',String(MyDeskText.size),{revision:config.layout.revision,face:MyDeskText.face});
+    showDetail('pc',true);
+});
 document.addEventListener('click',event=>{
     const el=event.target.closest('button');
     if(!el){
@@ -571,6 +604,7 @@ document.addEventListener('click',event=>{
         if(config.layout)saveLayout();
         else send('theme',theme);
     }
+    else if('editFavorites' in d)editFavorites();
     else if(d.mode)setMode(d.mode);
     else if(d.detail){
         showDetail(d.detail);
@@ -607,7 +641,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{if(e.target.type==='range')e.target.blur()});
 document.addEventListener('keydown',e=>{
     if(e.key==='F11'){e.preventDefault();dialog.close();send('fullscreen');return}
-    if(dialog.open||e.target.matches('input,textarea,[contenteditable]')||e.altKey||e.metaKey||e.ctrlKey)return;
+    if(dialog.open||$('#favorites')||e.target.matches('input,select,textarea,[contenteditable]')||e.altKey||e.metaKey||e.ctrlKey)return;
     if(e.key==='Escape'){e.preventDefault();send('escape');return}
     if(['ArrowLeft','ArrowRight'].includes(e.key)){
         e.preventDefault();setMode('ABC'[('ABC'.indexOf(mode)+(e.key==='ArrowRight'?1:2))%3]);

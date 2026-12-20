@@ -34,6 +34,25 @@ function bridge(){
         await configure('iphone','1','A','dark');
         await verify('A','dark',9);
         assert.deepEqual(await messages(),[]);
+        await tap('[data-detail=pc]');
+        await tap('[data-edit-favorites]');
+        await tap('[data-fav=calc] [data-top]');
+        await tap('[data-fav=codex] [data-remove]');
+        await p.locator('#favorites select').selectOption('codex');
+        await tap('#favorites [data-add]');
+        await tap('[data-fav=codex] [data-down]');
+        await tap('#favorites [data-commit]');
+        const favSave=await p.evaluate(()=>sent.filter(m=>m.type==='favorites').at(-1));
+        assert.equal(favSave.revision,'1');assert.match(favSave.id,/^calc,codex,antigravity,claude,/);
+        await p.evaluate(favorites=>receive({type:'config',full:true,theme:'dark',paths:{},bindable:[],
+            displays:[{index:1,current:true}],layout:{device:'iphone',revision:'1',mode:'A',favorites}}),favSave.id);
+        assert.equal(await p.locator('.key').first().getAttribute('data-launch'),'calc');
+        assert.equal(await p.locator('.key').nth(1).getAttribute('data-work'),'codex');
+        await tap('[data-detail=pc]');await tap('[data-edit-favorites]');
+        await tap('#favorites [data-reset-order]');await tap('#favorites [data-cancel]');
+        assert.equal(await p.evaluate(()=>sent.filter(m=>m.type==='favorites').length),1);
+        await configure('iphone','1','A','dark');
+        assert.equal(await p.locator('.key').first().getAttribute('data-work'),'codex');
         await tap('[data-mode=B]');
         await tap('[data-theme-switch]');
         await tap('[data-detail=pc]');
@@ -75,6 +94,16 @@ function bridge(){
         await configure('iphone','8','A','light',false,1);
         await verify('A','light',9);
         assert.equal((await messages()).length,5);
+        await tap('[data-detail=pc]');
+        await p.getByRole('combobox',{name:'글자 크기'}).selectOption('120');
+        await p.getByRole('combobox',{name:'글꼴'}).selectOption('serif');
+        assert.equal(await p.locator('select[data-text-size]').inputValue(),'120');
+        assert.equal(await p.locator('select[data-text-face]').inputValue(),'serif');
+        assert.deepEqual(await p.evaluate(()=>sent.filter(m=>m.type==='typography').at(-1)),
+            {type:'typography',id:'120',face:'serif',revision:'8'});
+        await configure('ipad','9','B','dark');
+        assert.equal(await p.locator('html').getAttribute('data-text-size'),'100');
+        assert.equal(await p.locator('html').getAttribute('data-face'),null);
         await p.goto('about:blank');
         await load();
         await configure('ipad','1','C','dark');

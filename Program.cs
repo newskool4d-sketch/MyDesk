@@ -15,8 +15,8 @@ using Timer = System.Windows.Forms.Timer;
 
 [assembly: AssemblyTitle("MyDesk")]
 [assembly: AssemblyProduct("MyDesk")]
-[assembly: AssemblyVersion("0.2.1.0")]
-[assembly: AssemblyFileVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
 
 namespace MyDesk
 {
@@ -25,6 +25,8 @@ namespace MyDesk
         [STAThread]
         static int Main(string[] args)
         {
+            if(args.Length==1 && args[0]=="--wireless-bridge")return WirelessBridge.Run();
+            if(args.Length==1 && args[0]=="--wireless")return DesktopSession.OpenWireless();
             bool verify = args.Length == 1 && args[0] == "--verify";
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -416,7 +418,8 @@ namespace MyDesk
         {
             SelectLayout();
             var saved=layouts.Current;
-            var layout=new {device=layouts.Device,revision=layouts.Revision,mode=saved.Mode,forcePhone=saved.ForcePhone};
+            var layout=new {device=layouts.Device,revision=layouts.Revision,mode=saved.Mode,forcePhone=saved.ForcePhone,
+                size=saved.TextSize,face=saved.Face,favorites=saved.Favorites};
             var displays=Screen.AllScreens.Select((s,i)=>new {
                 index=i, width=s.Bounds.Width,height=s.Bounds.Height,primary=s.Primary,
                 current=s.DeviceName==Screen.FromControl(this).DeviceName
@@ -464,6 +467,26 @@ namespace MyDesk
                     case "check":
                     case "limits": if(quotaFeeds.ContainsKey(id))ReadLimits(id,true,type=="limits");break;
                     case "layout": SaveLayout(message);break;
+                    case "favorites":
+                        try {
+                            if(SelectLayout() || !message.ContainsKey("id") || !(message["id"] is string) ||
+                                !layouts.SaveFavorites(Field(message,"revision"),id))Notify("기기가 변경됐거나 잘못된 즐겨찾기입니다.");
+                            else Notify("즐겨찾기를 저장했습니다.");
+                        } catch(Exception ex) {
+                            if(!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
+                            Notify("즐겨찾기를 저장하지 못했습니다.");
+                        }
+                        Config();
+                        break;
+                    case "typography":
+                        try {
+                            if(SelectLayout() || !Int32.TryParse(id,out n) ||
+                                !layouts.SaveText(Field(message,"revision"),n,Field(message,"face")))Config();
+                        } catch(Exception ex) {
+                            if(!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
+                            Config();Notify("글자 설정을 저장하지 못했습니다.");
+                        }
+                        break;
                     case "configure": Config();break;
                     case "bind": Bind(id,false);break;
                     case "unbind": Bind(id,true);break;

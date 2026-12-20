@@ -41,12 +41,33 @@ namespace MyDesk
             return 0;
         }
 
+        internal static int OpenWireless()
+        {
+            string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"wireless");
+            string runtime=Path.Combine(dir,"runtime","node.exe");
+            try {
+                if(!File.Exists(runtime) || !File.Exists(Path.Combine(dir,"main.cjs")))
+                    throw new FileNotFoundException();
+                var info=new System.Diagnostics.ProcessStartInfo(runtime,"main.cjs") {
+                    UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir
+                };
+                info.EnvironmentVariables.Remove("NODE_OPTIONS");
+                info.EnvironmentVariables.Remove("NODE_PATH");
+                using(System.Diagnostics.Process.Start(info)){}
+                return 0;
+            }catch(Exception){
+                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.3.0 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
+                return 1;
+            }
+        }
+
         DesktopSession(EventWaitHandle open, EventWaitHandle standby, bool waitForIpad)
         {
             this.open=open;
             this.standby=standby;
             var menu=new ContextMenuStrip();
             menu.Items.Add("MyDesk 열기",null,delegate { Open(false); });
+            menu.Items.Add("무선 연결 관리…",null,delegate { OpenWireless(); });
             menu.Items.Add("USB 화면에 다시 열기",null,delegate { connection.Resume();CheckConnection(); });
             extend=new ToolStripMenuItem("USB 복제 화면 자동 확장") {
                 Checked=DeviceLayouts.ReadSmall(home,"usb-extend.txt")=="on"

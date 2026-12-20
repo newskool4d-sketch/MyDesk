@@ -30,6 +30,13 @@ class LiveQuotaTest
         Check(LiveQuota.ParseClaude(c,t,t)==null,"out of range");
         c["windows"]=new[]{Window("weekly",45,null)};
         Check(LiveQuota.ParseClaude(c,t,t)["shortLeft"]==null,"weekly only");
+        var fresh=Window("rolling",100,null);
+        fresh["resetsAt"]=null;
+        c["windows"]=new[]{fresh,Window("weekly",45,null)};
+        var noReset=LiveQuota.ParseClaude(c,t,t);
+        Check((decimal)noReset["shortLeft"]==100m && noReset["shortReset"]==null && (decimal)noReset["weekLeft"]==45m,"5h with no reset timestamp");
+        fresh["resetsAt"]=t-1;
+        Check(LiveQuota.ParseClaude(c,t,t)["shortLeft"]==null,"expired 5h is not an empty window");
         Check(!LiveQuota.SupportsUsage("1.5.21") && LiveQuota.SupportsUsage("1.5.22") &&
             LiveQuota.SupportsUsage("v1.6.1\n") && !LiveQuota.SupportsUsage("unknown"),"CLI guard");
         foreach(string name in new[]{"antigravity","claude","codex"}) {

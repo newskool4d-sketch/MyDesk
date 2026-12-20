@@ -23,7 +23,8 @@ foreach($pair in $hashes.GetEnumerator()){
 function Read-UiText([string]$name) {
  return [IO.File]::ReadAllText((Join-Path $PSScriptRoot "ui\$name"))
 }
-$page = (Read-UiText 'index.html').Replace('/* dashboard.css */',(Read-UiText 'dashboard.css')).Replace('/* icons.js */',(Read-UiText 'icons.js')).Replace('/* dashboard.js */',(Read-UiText 'dashboard.js'))
+$page = (Read-UiText 'index.html').Replace('/* dashboard.css */',(Read-UiText 'dashboard.css')).Replace('/* icons.js */',(Read-UiText 'icons.js')).Replace('/* typography.js */',(Read-UiText 'typography.js')).Replace('/* dashboard.js */',(Read-UiText 'dashboard.js'))
+$page=$page.Replace('/* favorites.js */',(Read-UiText 'favorites.js'))
 [IO.File]::WriteAllText((Join-Path $temporary 'dashboard.html'),$page,[Text.UTF8Encoding]::new($false))
 # Draw a multi-size ICO for the application and system tray.
 Add-Type -AssemblyName System.Drawing
@@ -63,7 +64,7 @@ $arguments = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepag
  ('/lib:' + (Join-Path (Split-Path -Parent $compiler) 'WPF')),
  '/reference:UIAutomationClient.dll,UIAutomationTypes.dll,WindowsBase.dll',
  ('/out:' + (Join-Path $dest 'MyDesk.exe')),'Program.cs','DesktopSession.cs','IpadDisplay.cs','DisplayTopology.cs','CloneGuard.cs','DeviceLayouts.cs','Metrics.cs','Audio.cs','Controls.cs','Limits.cs',
- 'LiveQuota.cs','AgyQuota.cs','LivePreview.cs','VisibleTasks.cs','CodexThreads.cs','WorkBoard.cs')
+ 'LiveQuota.cs','AgyQuota.cs','LivePreview.cs','VisibleTasks.cs','CodexThreads.cs','WorkBoard.cs','WirelessBridge.cs')
 & $compiler @arguments
 if($LASTEXITCODE -ne 0){throw 'MyDesk compilation failed'}
 Copy-Item -LiteralPath 'integrations\ClaudeStatus.ps1' -Destination $helpers -Force
@@ -71,11 +72,14 @@ foreach($doc in @('README.md','MACBOOK.md','THIRD-PARTY.md')){
  if(Test-Path -LiteralPath $doc){Copy-Item -LiteralPath $doc -Destination $dest -Force}
 }
 if($Package){
- $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.2.1-win-x64.zip'
+ $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.3.0-win-x64.zip'
  if(Test-Path -LiteralPath $archive){throw 'Archive already exists. Preserve it and increment the release version.'}
  # Stage may also contain developer test executables. Package only release files.
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $release=@('MyDesk.exe','README.md','MACBOOK.md','THIRD-PARTY.md','integrations\ClaudeStatus.ps1')+@($hashes.Keys)
+ $wirelessFiles=@(& node (Join-Path $PSScriptRoot 'wireless\package.cjs') win-x64 $dest)
+ if($LASTEXITCODE -ne 0){throw 'Wireless packaging failed'}
+ $release+=$wirelessFiles
  foreach($file in $release){
   if(!(Test-Path -LiteralPath (Join-Path $dest $file) -PathType Leaf)){throw "Missing package file $file"}
  }

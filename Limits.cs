@@ -65,7 +65,7 @@ namespace MyDesk
             var weekWindow=At(snapshot,"seven_day") as Map;
             var result=(Map)ParseClaude(new Map {
                 {"updated",At(snapshot,"captured_at")},{"shortUsed",At(shortWindow,"used_percentage")},
-                {"shortReset",At(shortWindow,"resets_at")},{"weekUsed",At(weekWindow,"used_percentage")},
+                {"shortReset",shortWindow!=null && shortWindow.ContainsKey("resets_at")?shortWindow["resets_at"]:(object)0},{"weekUsed",At(weekWindow,"used_percentage")},
                 {"weekReset",At(weekWindow,"resets_at")}
             },now);
             result["source"]="SPECTRA";
@@ -211,6 +211,16 @@ namespace MyDesk
             if (!recorded.HasValue || recorded > now + 60) return result;
             result["updated"] = recorded;
             Window(result, At(snapshot, "shortUsed"), At(snapshot, "shortReset"), 300, now);
+            // Claude can return a measured percentage and an explicit null reset before a window starts.
+            // Bound its freshness separately. Never use the freshness deadline as a provider reset.
+            if(snapshot.ContainsKey("shortReset") && snapshot["shortReset"]==null && now-recorded.Value<300) {
+                var used=Number(At(snapshot,"shortUsed"));
+                if(used.HasValue && used.Value>=0 && used.Value<=100) {
+                    result["shortLeft"]=100m-used.Value;
+                    result["shortMinutes"]=300;
+                    result["reason"]="";
+                }
+            }
             Window(result, At(snapshot, "weekUsed"), At(snapshot, "weekReset"), Week, now);
             return result;
         }
@@ -323,7 +333,7 @@ namespace MyDesk
 
         internal static object Exchange(TextReader reader, TextWriter writer, Stopwatch clock)
         {
-                    writer.WriteLine(@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""mydesk"",""title"":""MyDesk"",""version"":""0.2.1""}}}");
+                    writer.WriteLine(@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""mydesk"",""title"":""MyDesk"",""version"":""0.3.0""}}}");
             writer.Flush();
             for (int id = 1; id <= 2; )
             {

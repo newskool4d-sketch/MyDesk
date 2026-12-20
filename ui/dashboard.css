@@ -205,10 +205,10 @@ main.phone{--pad:10px}}
 .media .volume{gap:5px}
 .strip button{gap:5px}}
 
-.layout{display:flex;gap:4px;background:var(--paper);padding:4px;border-radius:16px;border:1px solid var(--edgeHead);box-shadow:var(--shadow)}
-.layout button{font-size:14px;padding:0 14px;color:var(--mut);min-width:44px;border-radius:10px;font-weight:650}
+.layout{display:flex;gap:2px;background:var(--paper);padding:1px 2px;border-radius:14px;border:1px solid var(--edgeHead);box-shadow:var(--shadow)}
+.layout button{font-size:13px;padding:0 11px;gap:6px;color:var(--mut);min-width:44px;border-radius:11px;font-weight:650}
 .layout button[aria-pressed=true]{background:var(--blue);color:var(--paper);box-shadow:0 2px 6px var(--blueShade),inset 0 1px 1px var(--hairLight)}
-.layout button b{font-size:15px;font-weight:750}
+.layout button b{font-size:14px;font-weight:750}
 header .tool{width:44px;height:44px;border-radius:14px;color:var(--ink);background:var(--paper);border:1px solid var(--edgeHead);box-shadow:var(--shadow)}
 header .tool:hover{background:var(--blueHover);color:var(--blue)}
 header .tool svg{width:21px;height:21px}
@@ -220,7 +220,7 @@ header .brand .chev{width:17px;height:17px;color:var(--mut);margin-left:-5px}
 .phone header .brand .chev{margin-left:0}}
 @media(max-width:340px){.phone header .brand svg:first-child{display:none}}
 .phone .layout button span,.phone .headgroup .screenTool,.phone .time,.phone .layout button span{display:none}
-.phone .layout{gap:0;padding:2px}
+.phone .layout{gap:0;padding:0 1px}
 .phone .layout button{padding:0}
 .phone .phoneMeter .meter{min-height:66px}
 button:disabled,input:disabled,dialog button.action:disabled{color:var(--mut);background:var(--line);cursor:not-allowed;box-shadow:none}
@@ -245,7 +245,7 @@ dialog .notice{color:var(--blue)}
 dialog .detailnum{font-size:31px}
 dialog .lead{position:sticky;top:-18px;background:var(--paper);padding:7px 0;z-index:1}
 #toast{bottom:19px}
-@media(max-width:1000px){.layout button{padding:0 10px}
+@media(max-width:1000px){.layout button{padding:0 8px}
 .headgroup{gap:6px}
 .time{display:none}
 .layout{gap:2px}}
@@ -271,7 +271,7 @@ main{zoom:var(--ui-scale,1);height:calc(100dvh / var(--ui-scale,1))}
 .phone .meter .num{line-height:1.38}
 .phone .phoneMeter .num{line-height:1.38}
 .phone .layout button{font-size:14px}
-.phone .layout button b{font-size:16px}
+.phone .layout button b{font-size:14px}
 .phone .headgroup .time{display:none}
 #info,#toast{zoom:var(--ui-scale,1)}
 #info{max-height:calc(91dvh / var(--ui-scale,1));max-width:min(445px,calc(92vw / var(--ui-scale,1)))}
@@ -355,6 +355,18 @@ main{zoom:var(--ui-scale,1);height:calc(100dvh / var(--ui-scale,1))}
 .resetTime.unknown{font-weight:450;color:var(--dim)}
 .resetDial{width:12px;height:12px;flex:none;color:var(--accent)}
 .periodCell{container-type:inline-size}
+.periodCell small{font-size:min(.74em,14cqi);font-weight:550;color:var(--soft)}
+@container (max-width:96px){
+  .phone .matrix .periodCell strong:has(small){
+    display:flex;align-items:baseline;justify-content:flex-end;gap:2px;
+    font-size:min(calc(15px * var(--type-scale,1)),21cqi)
+  }
+}
+@media(min-height:750px){
+ @container (max-width:84px){
+   .side .periodCell small{display:block;font-size:12px;margin-bottom:2px}
+ }
+}
 @container (max-width:78px){.periodCell .resetDial{display:none}}
 @container (max-width:67px){.periodCell .resetTime{font-size:11px;letter-spacing:-.045em}}
 .strip{display:grid;grid-template-columns:.64fr .64fr 1.25fr 1.25fr 2.18fr;min-height:128px;overflow:hidden;padding:0}
@@ -434,6 +446,8 @@ main{zoom:var(--ui-scale,1);height:calc(100dvh / var(--ui-scale,1))}
  .strip .models .modelLine>span:first-child{font-size:11px}
  .strip .resetTime{font-size:11px}
  .strip .quota{font-size:12px;grid-template-columns:auto 1fr 62px}
+ .pad .strip .ai[data-detail="Claude"]{padding-inline:5px}
+ .pad .strip .ai[data-detail="Claude"] .quota{gap:2px;grid-template-columns:auto 1fr auto}
  .strip .quota .resetDial{display:none}
  .strip .title{font-size:13px}
  .strip .models .title svg{display:none}
@@ -611,8 +625,8 @@ html[data-handset="landscape"] #info button:active{transform:none}
   padding:6px var(--pad) 24px;
 }
 [data-handset="landscape"] .phone header{min-height:50px;padding:0;gap:12px}
-[data-handset="landscape"] .phone .layout button{padding-inline:10px;gap:6px}
-[data-handset="landscape"] .phone .layout button span{display:inline;font-size:13px}
+[data-handset="landscape"] .phone .layout button{padding-inline:8px;gap:5px}
+[data-handset="landscape"] .phone .layout button span{display:inline;font-size:12px}
 [data-handset="landscape"] .phone .time{display:inline;font-size:16px;padding-left:0;min-width:56px}
 [data-handset="landscape"] .phone .headgroup .screenTool{display:flex}
 [data-handset="landscape"] .phone .content,[data-handset="landscape"] .phone .stack{
@@ -662,4 +676,27 @@ html[data-handset="landscape"] #info button:active{transform:none}
 .phoneShort .phone .deck .key{gap:1px}
 .phoneShort .phone .deck .grid{gap:5px}
 .phoneShort .phone .deck .tabs button{font-size:13px}
+
+/* Leave room for enlarged type in the fixed USB display, including long reset times. */
+.phone .signals .phoneMeter .meter{min-height:44px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .matrix .periodCell{gap:1px;line-height:1.07}
+:root:is([data-text-size="110"],[data-text-size="120"]) .matrix .ai{padding-block:2px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .matrix .models{gap:2px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .matrix .resetTime{line-height:1.12}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .signals .matrix{min-height:234px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .signals .matrix .models{min-height:110px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .strip{grid-template-rows:56px 56px auto;min-height:232px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .strip .ai{gap:3px;padding-block:3px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .strip .wideNumbers{gap:2px}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .strip .quota{line-height:1.08}
+:root:is([data-text-size="110"],[data-text-size="120"]) .phone .strip .resetTime{line-height:1.12}
+:root:is([data-text-size="110"],[data-text-size="120"])[data-handset="landscape"] .phone .matrixTop{
+  font-size:12px;letter-spacing:-.045em;padding-bottom:2px;line-height:1.1
+}
+@container (max-width:108px){
+ :root:is([data-text-size="110"],[data-text-size="120"]) .periodCell .resetDial{display:none}
+ :root:is([data-text-size="110"],[data-text-size="120"]) .periodCell .resetTime{
+   font-size:min(calc(12px * var(--type-scale)),16cqi);letter-spacing:-.045em
+ }
+}
 

@@ -1,0 +1,14 @@
+{
+  "name": "mydesk-wireless",
+  "version": "0.3.0",
+  "private": true,
+  "engines": { "node": ">=22.15" },
+  "scripts": {
+    "start": "node main.cjs",
+    "test": "node --test ../tests/wireless.test.cjs"
+  },
+  "dependencies": {
+    "node-forge": "1.4.5",
+    "qrcode-generator": "2.0.4"
+  }
+}

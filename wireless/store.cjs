@@ -1,0 +1,98 @@
+'use strict';
+const fs=require('node:fs'), path=require('node:path'), crypto=require('node:crypto');
+const os=require('node:os');
+const forge=require('node-forge');
+const secret=()=>crypto.randomBytes(32).toString('base64url');
+const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+const deviceKinds=['iphone','ipad','phone','tablet'];
+const validLayout=(mode,theme)=>['A','B','C'].includes(mode)&&['light','dark'].includes(theme);
+const validText=(size,face)=>[90,100,110,120].includes(size)&&['system','gothic','serif','mono'].includes(face);
+const lifetime=90*86400_000;
+
+function save(file,data){
+    const tmp=file+'.'+secret()+'.tmp';
+    fs.writeFileSync(tmp,JSON.stringify(data),{flag:'wx',mode:0o600});
+    try{fs.renameSync(tmp,file)}finally{fs.rmSync(tmp,{force:true})}
+}
+function read(file,fallback){
+    try{return JSON.parse(fs.readFileSync(file,'utf8'))}
+    catch(e){if(e.code==='ENOENT')return fallback;throw e}
+}
+function privateAddress(ip){
+    return typeof ip==='string'&&require('node:net').isIPv4(ip)&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+}
+function interfaces(){
+    return [...new Set(Object.values(os.networkInterfaces()).flat().filter(i=>i&&!i.internal&&privateAddress(i.address)).map(i=>i.address))];
+}
+function createStore(dir){
+    fs.mkdirSync(dir,{recursive:true,mode:0o700});
+    const file=path.join(dir,'devices.json');
+    let devices=read(file,[]);
+    if(Array.isArray(devices))for(const d of devices)if(d&&!validText(d.size,d.face)){d.size=100;d.face='system'}
+    if(!Array.isArray(devices)||devices.some(d=>!deviceKinds.includes(d.kind)||!validLayout(d.mode,d.theme)||
+        !/^[a-f0-9]{64}$/.test(d.hash)||!Number.isSafeInteger(d.until)))throw Error('Device settings are invalid');
+    const commit=list=>{save(file,list);devices=list};
+    function add(kind,token){
+        const alive=devices.filter(d=>d.until>Date.now());
+        if(!deviceKinds.includes(kind)||alive.length>=12)throw Error('Device limit');
+        // Seed only the first choice from USB. Wireless never writes the USB files.
+        let mode='A',theme='dark';
+        if(kind==='iphone'||kind==='ipad'){
+            try{
+                const f=path.join(dir,'..','layout-'+kind+'.txt');
+                if(fs.statSync(f).size<=64){
+                    const value=fs.readFileSync(f,'utf8').trim().split('|');
+                    if(value.length===4&&value[0]==='v1'&&validLayout(value[1],value[2])&&['phone','auto'].includes(value[3]))
+                        [mode,theme]=value.slice(1,3);
+                }
+            }catch{} // A missing or unavailable USB profile keeps the wireless defaults.
+        }
+        const data={id:crypto.randomUUID(),kind,mode,theme,size:100,face:'system',hash:digest(token),until:Date.now()+lifetime};
+        commit(alive.concat(data));
+        return data;
+    }
+    function find(token){
+        if(!token||!/^[\w-]{43}$/.test(token))return;
+        const hash=digest(token);
+        return devices.find(d=>d.hash===hash&&d.until>Date.now());
+    }
+    function setLayout(device,mode,theme,size=device.size,face=device.face){
+        if(!validLayout(mode,theme)||!validText(size,face)||!devices.includes(device))return false;
+        commit(devices.map(d=>d===device?{...d,mode,theme,size,face}:d));
+        return true;
+    }
+    function setFavorites(device,ids,isApp){
+        if(!devices.includes(device)||!Array.isArray(ids)||ids.length>16||new Set(ids).size!==ids.length||!ids.every(isApp))return false;
+        commit(devices.map(d=>d===device?{...d,favorites:ids.slice()}:d));
+        return true;
+    }
+    function revoke(id){commit(devices.filter(d=>d.id!==id))}
+    function list(){return devices.filter(d=>d.until>Date.now()).map(({id,kind,mode,theme,until})=>({id,kind,mode,theme,until}))}
+    return {add,find,setLayout,setFavorites,revoke,list};
+}
+
+// Per-address TLS identity. Do not modify the system trust store or install a CA.
+function identity(dir,address){
+    if(!require('node:net').isIPv4(address))throw Error('IPv4 required');
+    const file=path.join(dir,'tls-'+address+'.json');
+    let pair=read(file,null);
+    if(!pair||Date.parse(new crypto.X509Certificate(pair.cert).validTo)<Date.now()+86400_000){
+        const pki=forge.pki;
+        const keys=crypto.generateKeyPairSync('rsa',{modulusLength:2048,
+            publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs1',format:'pem'}});
+        const cert=pki.createCertificate();
+        cert.publicKey=pki.publicKeyFromPem(keys.publicKey);
+        cert.serialNumber='01'+crypto.randomBytes(15).toString('hex');
+        cert.validity.notBefore=new Date(Date.now()-300_000);
+        cert.validity.notAfter=new Date(Date.now()+180*86400_000);
+        const name=[{name:'commonName',value:'MyDesk Local'}];
+        cert.setSubject(name);cert.setIssuer(name);
+        cert.setExtensions([{name:'basicConstraints',cA:false},{name:'keyUsage',digitalSignature:true,keyEncipherment:true},
+            {name:'extKeyUsage',serverAuth:true},{name:'subjectAltName',altNames:[{type:7,ip:address}]}]);
+        cert.sign(pki.privateKeyFromPem(keys.privateKey),forge.md.sha256.create());
+        pair={cert:pki.certificateToPem(cert),key:keys.privateKey};
+        save(file,pair);
+    }
+    return {cert:pair.cert,key:pair.key,fingerprint:new crypto.X509Certificate(pair.cert).fingerprint256};
+}
+module.exports={createStore,identity,interfaces,privateAddress,secret,digest,deviceKinds,lifetime};

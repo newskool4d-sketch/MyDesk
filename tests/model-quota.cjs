@@ -59,7 +59,7 @@ function mock(){
                 assert.equal(await current(),palette);
                 assert.match(await theme.getAttribute('aria-label'),palette==='dark'?/라이트/:/다크/);
                 if(mode==='B'){
-                    for(const [service,labels] of [['Claude',['단기','주간']],['Codex',['주간']]]){
+                    for(const [service,labels] of [['Claude',['5시간','주간']],['Codex',['주간']]]){
                         const item=p.locator('[data-detail='+service+']');
                         assert.equal(await item.locator('.title').innerText(),service);
                         assert.deepEqual(await item.locator('.periodName').allInnerTexts(),labels);

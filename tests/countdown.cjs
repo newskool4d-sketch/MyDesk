@@ -77,6 +77,13 @@ function bridge(){
             await page.evaluate(now=>limit('codex',{updated:now+28,weekLeft:99,weekReset:now+67}),now);
             assert.deepEqual(await deadlines(codex),[now+67]);
             assert.match(await timer(codex,67).innerText(),/39/);
+            await page.evaluate(now=>limit('claude',{updated:now-270,shortLeft:100,shortMinutes:300,shortReset:null,weekLeft:42,weekReset:now+800}),now);
+            assert.match(await claude.innerText(),/5시간/);
+            assert.match(await claude.innerText(),/100%/);
+            assert.deepEqual(await deadlines(claude),[now+800]);
+            await page.clock.runFor(3000);
+            assert.doesNotMatch(await claude.innerText(),/100%/);
+            assert.match(await claude.innerText(),/42%/);
             assert.deepEqual(await page.evaluate(()=>window.sent),['ready']);
             assert.equal(await page.locator('dialog[open]').count(),0);
             await page.close();

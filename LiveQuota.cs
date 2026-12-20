@@ -107,9 +107,10 @@ namespace MyDesk
                 string key=kind=="rolling"?"short":"week";
                 var left=Limits.Number(Limits.At(item,"remainingPercent"));
                 var reset=Limits.Unix(Limits.At(item,"resetsAt"));
-                if(!left.HasValue || left<0 || left>100 || !reset.HasValue || reset<=now)continue;
+                bool undated=kind=="rolling" && item.ContainsKey("resetsAt") && item["resetsAt"]==null;
+                if(!left.HasValue || left<0 || left>100 || (!undated && (!reset.HasValue || reset<=now)))continue;
                 snapshot[key+"Used"]=100m-left.Value;
-                snapshot[key+"Reset"]=reset.Value;
+                snapshot[key+"Reset"]=reset;
             }
             var result=(Map)Limits.ParseClaude(snapshot,now);
             if(result["shortLeft"]==null && result["weekLeft"]==null)return null;

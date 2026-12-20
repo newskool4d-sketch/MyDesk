@@ -110,6 +110,12 @@ namespace MyDesk
                 { "weekUsed", 27.5m }, { "weekReset", now + 3000 }, { "updated", now } };
             result = (Map)Limits.ParseClaude(snap, now);
             Check((decimal)result["shortLeft"] == 100m && (decimal)result["weekLeft"] == 72.5m, "decimal usage");
+            var undated=new Map {{"captured_at",now},{"five_hour",new Map {{"used_percentage",0},{"resets_at",null}}}};
+            var measured=Limits.ParseSpectraClaude(undated,now);
+            Check((decimal)measured["shortLeft"]==100m && measured["shortReset"]==null && (int)measured["shortMinutes"]==300,"5h with no reset");
+            Check(Limits.ParseSpectraClaude(undated,now+300)["shortLeft"]==null,"undated 5h expires");
+            ((Map)undated["five_hour"])["resets_at"]="invalid";
+            Check(Limits.ParseSpectraClaude(undated,now)["shortLeft"]==null,"reject malformed 5h reset");
             snap["shortUsed"] = -1;
             snap["weekUsed"] = "invalid";
             result = (Map)Limits.ParseClaude(snap, now);

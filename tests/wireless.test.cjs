@@ -1,0 +1,149 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),https=require('node:https');
+const {createHost}=require('../wireless/server.cjs');
+const {privateAddress,identity,createStore,secret}=require('../wireless/store.cjs');
+const {createAdapter,macHost}=require('../wireless/adapter.cjs');
+const {publicQuota,parseAgy,parseCodex}=require('../wireless/quota.cjs');
+const loop='127.0.0.1';
+function temp(t){
+    const folder=path.resolve(__dirname,'../test-output');
+    fs.mkdirSync(folder,{recursive:true});
+    const dir=fs.mkdtempSync(path.join(folder,'lan-test-'));
+    t.after(()=>{for(const name of fs.readdirSync(dir)){
+        if(/^(devices\.json|tls-127\.0\.0\.1\.json)$/.test(name))fs.unlinkSync(path.join(dir,name));
+    }fs.rmdirSync(dir)});
+    return dir;
+}
+test('no public, wildcard, malformed, or loopback LAN addresses',()=>{
+    for(const ip of [loop,'0.0.0.0','8.8.8.8','172.32.0.1','192.168.2.256','10.1.1.2:22','::1',null])assert.equal(privateAddress(ip),false);
+    for(const ip of ['10.4.2.4','192.168.8.24','172.20.10.2'])assert.equal(privateAddress(ip),true);
+});
+test('per-registration persistence, unknown clients, revocation, hash-only storage',t=>{
+    const dir=temp(t),store=createStore(dir),a=secret(),b=secret(),c=secret();
+    store.add('iphone',a);store.add('ipad',b);store.add('ipad',c);
+    assert.equal(store.setLayout(store.find(a),'B','light'),true);
+    assert.equal(store.setLayout(store.find(b),'C','dark'),true);
+    assert.equal(store.setLayout(store.find(c),'B','blue'),false);
+    const data=fs.readFileSync(path.join(dir,'devices.json'),'utf8');
+    assert(![a,b,c].some(token=>data.includes(token)));
+    const next=createStore(dir);
+    assert.deepEqual([a,b,c].map(x=>[next.find(x).mode,next.find(x).theme]),[['B','light'],['C','dark'],['A','dark']]);
+    next.revoke(next.find(b).id);assert(!next.find(b));assert(next.find(a));
+});
+test('USB preferences seed Apple registration only and stay unchanged after wireless edits',t=>{
+    const root=temp(t),dir=path.join(root,'Wireless'),layout=path.join(root,'layout-iphone.txt');
+    try{
+        fs.writeFileSync(layout,'v1|B|light|auto');
+        const store=createStore(dir),a=secret(),b=secret(),c=secret();
+        store.add('iphone',a);store.add('phone',b);store.add('tablet',c);
+        assert.equal(store.find(a).mode,'B');assert.equal(store.find(a).theme,'light');
+        assert.equal(store.find(b).mode,'A');assert.equal(store.find(c).mode,'A');
+        assert.equal(store.setLayout(store.find(b),'B','light',120,'mono'),true);
+        assert.equal(store.setLayout(store.find(a),'C','dark',110,'serif'),true);
+        assert.equal(store.setLayout(store.find(a),'C','dark',130,'system'),false);
+        assert.equal(store.setLayout(store.find(c),'B','light',120,'bad'),false);
+        const restored=createStore(dir);
+        assert.equal(restored.find(a).face,'serif');assert.equal(restored.find(b).size,120);
+        assert.equal(restored.find(c).size,100);assert.equal(fs.readFileSync(layout,'utf8'),'v1|B|light|auto');
+    }finally{
+        fs.rmSync(layout,{force:true});fs.rmSync(path.join(dir,'devices.json'),{force:true});
+        if(fs.existsSync(dir))fs.rmdirSync(dir);
+    }
+});
+test('macOS adapter only passes known application names and bounded audio values',async()=>{
+    const calls=[];
+    const host=macHost(async(exe,args)=>{calls.push([exe,args]);return ''});
+    const a=createAdapter('darwin',host);
+    for(const id of ['__proto__','toString','calc;open','/bin/sh','shortcut','mic','play','launch','../a'])assert(!a.accepts(id));
+    for(const value of [-1,101,5.4,'10','x',null])assert(!a.accepts('volume',value));
+    assert(!a.accepts('note','filename'));assert(a.accepts('mute'));
+    assert(await a.perform('calc'));assert(!await host.perform('shell'));assert(!await host.perform('volume','5'));
+    assert.deepEqual(calls,[['/usr/bin/open',['-a','Calculator']]]);
+    await host.perform('volume',27);
+    assert.deepEqual(calls[1],['/usr/bin/osascript',['-e','set volume output volume 27']]);
+});
+test('provider filters, unknown/expired limits, no raw data',()=>{
+    const t=1800000000;
+    const claude={updated:t,shortLeft:0,shortReset:t+1800,weekLeft:52,weekReset:t+604800};
+    assert.deepEqual(publicQuota(claude,t,'claude').map(r=>[r.label,r.left]),[['5시간',0],['주간',52]]);
+    assert.deepEqual(publicQuota(claude,t+1800,'claude').map(r=>r.label),['주간']);
+    const noReset={updated:t,shortLeft:100,shortReset:null};
+    assert.deepEqual(publicQuota(noReset,t,'claude'),[{label:'5시간',left:100,reset:null,at:t}]);
+    assert.deepEqual(publicQuota(noReset,t+300,'claude'),[]);
+    assert.deepEqual(publicQuota(noReset,t,'codex'),[]);
+    const c=parseCodex({rateLimits:{primary:{usedPercent:32,resetsAt:t+600,windowDurationMins:300},secondary:{usedPercent:8,resetsAt:t+5000,windowDurationMins:10080}}},t);
+    assert.deepEqual(publicQuota(c,t).map(x=>x.left),[68,92]);
+    const ag=parseAgy({command:{data:{groups:[{buckets:[{id:'3p-5h',remaining_fraction:0.3,reset_in_seconds:300},{id:'gemini-weekly',remaining_fraction:0.7,reset_in_seconds:5100}]}]}}},t);
+    assert.deepEqual(publicQuota(ag,t).map(x=>x.left),[30,70]);
+    assert.deepEqual(publicQuota(ag,t+6000),[]);
+    assert.deepEqual(publicQuota({updated:t,weekLeft:10,weekReset:t-1,reason:'secret',source:'test'},t),[]);
+});
+test('HTTPS registration, approval, concurrent devices, layouts, actions and revocation',async t=>{
+    const dir=temp(t),calls=[];
+    const adapter=createAdapter('win32',{sample:async()=>({stats:{ram:52,running:['codex','private'],other:'secret'},sound:null}),
+        perform:async id=>{calls.push(id);return true},close(){}});
+    const host=await createHost({dir,adapter,adminPort:0,port:0,addresses:()=>[loop]});
+    t.after(()=>host.close());
+    const local=new URL(host.managerURL);
+    async function admin(op,b={},status=200,key=local.hash.slice(1)){
+        const response=await fetch(local.origin+'/api/'+op,{method:'POST',
+            headers:{Origin:local.origin,Authorization:'Bearer '+key,'X-MyDesk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});
+        assert.equal(response.status,status,op);return response.json();
+    }
+    await admin('status',{},403,'bad');
+    await admin('enable',{address:'0.0.0.0'},400);
+    const start=await admin('enable',{address:loop});
+    assert.match(start.qr,/^<svg/);assert(!JSON.stringify(start).includes('PRIVATE KEY'));
+    const ca=identity(dir,loop).cert;
+    async function post(op,data={},cookie='',status=200,headers={}){
+        return new Promise((resolve,reject)=>{
+            const req=https.request(start.url+'/api/'+op,{ca,method:'POST',headers:{Origin:start.url,
+                'X-MyDesk':'1','Content-Type':'application/json',Cookie:cookie,...headers}},res=>{
+                let body='';res.on('data',x=>body+=x);
+                res.on('end',()=>{try{
+                    assert.equal(res.statusCode,status,op);resolve({...JSON.parse(body),cookies:res.headers['set-cookie']});
+                }catch(e){reject(e)}});
+            });
+            req.on('error',reject);req.end(JSON.stringify(data));
+        });
+    }
+    await post('state',{},'',401);await post('approve',{},'',401);
+    await post('state',{},'',403,{Origin:'https://elsewhere.invalid'});
+    await post('state',{},'',403,{Host:'127.0.0.1:1'});
+    await post('state',{x:'a'.repeat(3000)},'',413);
+    await post('join',{kind:'ipad',key:'wrong'},'',403);
+    async function pair(invite,kind){
+        const b={key:invite.manual,kind};
+        const {claim,code}=await post('join',b);
+        await post('join',b,'',403);
+        assert((await post('claim',{claim})).waiting);
+        await admin('approve',{code:'000000'},403);
+        await admin('approve',{code});
+        const result=await post('claim',{claim});
+        assert.match(result.cookies[0],/HttpOnly; Secure; SameSite=Strict/);
+        await post('claim',{claim},'',410);
+        return result.cookies[0].split(';')[0];
+    }
+    const phone=await pair(start,'iphone'),pad=await pair(await admin('invite'),'ipad');
+    await post('favorites',{ids:['claude','calc','obsidian']},phone);
+    for(const ids of [['calc','calc'],['__proto__'],['volume'],['unknown'],null,'codex',[12]])
+        await post('favorites',{ids},phone,400);
+    await Promise.all([post('layout',{mode:'B',theme:'light'},phone),post('layout',{mode:'C',theme:'dark'},pad)]);
+    const [a,b]=await Promise.all([post('state',{},phone),post('state',{},pad)]);
+    assert.equal(a.mode,'B');assert.equal(b.mode,'C');assert.equal(a.theme,'light');assert.equal(b.theme,'dark');
+    assert.deepEqual(a.favorites,['claude','calc','obsidian']);assert.deepEqual(b.favorites,[]);
+    await post('favorites',{ids:[]},phone);assert.deepEqual((await post('state',{},phone)).favorites,[]);
+    assert(!JSON.stringify(a).includes('secret'));assert.deepEqual(b.stats.running,['codex']);
+    await post('layout',{mode:'X',theme:'dark'},pad,400);
+    await post('action',{id:'calc'},'',401);
+    await post('action',{id:'shell'},phone,400);
+    await post('action',{id:'volume',value:101},phone,400);
+    await post('action',{id:'calc'},phone);
+    assert.deepEqual(calls,['calc']);
+    const settings=await admin('status');assert.equal(settings.devices.length,2);
+    await admin('revoke',{id:settings.devices[0].id});
+    await post('state',{},phone,401);assert.equal((await post('state',{},pad)).mode,'C');
+    await post('leave',{},pad);await post('state',{},pad,401);
+    await admin('stop');assert(!(await admin('status')).url);
+});

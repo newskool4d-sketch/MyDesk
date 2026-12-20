@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="MyDesk">
+<meta name="theme-color" content="#101827"><title>MyDesk</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/deck.css">
+<script defer src="/icons.js"></script><script defer src="/typography.js"></script><script defer src="/favorites.js"></script><script defer src="/deck.js"></script></head>
+<body>
+<main id="pairing">
+<section id="card"><img src="/mark.svg" width="46" alt=""><h1>MyDesk</h1>
+<p id="hint" role="status">컴퓨터에 연결하고 있습니다.</p>
+<form id="register" hidden autocomplete="off">
+<div id="types"><button data-kind="iphone" type="button">iPhone</button><button data-kind="ipad" type="button">iPad</button></div>
+<label id="keyLabel">컴퓨터에 표시된 등록 키<input id="key" maxlength="12" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="12자리 등록 키"></label>
+<button id="join">이 기기 등록</button></form>
+<output id="code" hidden></output><button id="retry" hidden>다시 연결</button>
+</section></main>
+<main id="app" hidden>
+<header><button id="library" aria-label="전체 앱"><img src="/mark.svg" alt=""><span>MyDesk</span><i id="dot"></i></button>
+<nav aria-label="배치 선택"><button data-mode="A" aria-label="A 기본형">A <span>기본형</span></button><button data-mode="B" aria-label="B 버튼 중심">B <span>버튼 중심</span></button><button data-mode="C" aria-label="C 모니터링">C <span>모니터링</span></button></nav>
+<div id="tools"><button id="theme" aria-label="테마 전환"></button><button id="settings" aria-label="무선 설정"></button></div></header>
+<div id="content">
+<section id="signals"><div id="stats"></div><div id="quota"></div></section>
+<section id="keys" aria-label="앱 실행"></section>
+</div>
+<footer><div id="transport"></div><button id="mute" aria-label="음소거 전환"></button><input id="volume" aria-label="컴퓨터 음량" type="range" min="0" max="100"><output id="level">—</output><button id="more" aria-label="앱 모두 보기"></button></footer>
+</main>
+<dialog id="detail" aria-labelledby="title"><div class="top"><h2 id="title"></h2><button id="close" aria-label="닫기"></button></div><div id="body"></div></dialog>
+<div id="toast" hidden role="status"></div>
+</body></html>

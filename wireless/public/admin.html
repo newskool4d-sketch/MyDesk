@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyDesk · 무선 연결</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/admin.css">
+<script defer src="/admin.js"></script></head>
+<body><header><img src="/mark.svg" width="34" alt="">MyDesk <small id="version">0.3.0</small>
+<button id="exit" class="plain">무선 도구 종료</button></header>
+<main>
+<div class="heading"><div><h1>무선 연결</h1><p id="sub">컴퓨터의 연결 상태를 확인하고 있습니다.</p></div><span id="flag">대기 중</span></div>
+<section id="setup" hidden><h2>연결할 네트워크</h2>
+<p>휴대폰이나 태블릿과 같은 Wi-Fi에 연결한 뒤 이 컴퓨터의 주소를 선택하세요. 신뢰할 수 있는 개인 네트워크에서만 사용하세요.</p>
+<div class="row"><select aria-label="이 컴퓨터의 주소" id="ip"></select><button id="enable">무선 연결 켜기</button></div>
+<p class="dim" id="empty" hidden>사용 가능한 사설 IPv4 주소가 없습니다. 네트워크를 확인해 주세요.</p></section>
+<div id="online" hidden><div class="split">
+<section id="join"><h2>기기 등록</h2>
+<div id="scan" hidden><div id="qr"></div><p>카메라로 QR을 스캔하고 Safari나 Chrome에서 여세요. 기기 한 대에 한 번만 사용할 수 있습니다.</p>
+<p class="pairline"><span id="manual"></span> <span id="timer"></span></p></div>
+<form id="confirm" hidden autocomplete="off"><p id="prompt"></p>
+<div class="row"><input id="pin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6자리 코드" aria-label="기기에서 보이는 코드" required>
+<button type="submit">승인</button></div></form>
+<button id="cancel" class="plain" hidden>등록 취소</button>
+<div id="generate"><p>추가할 기기마다 새 QR을 발급하세요.</p><button id="invite">새 QR 만들기</button></div>
+</section>
+<div class="stack"><section><h2>등록된 기기 <small id="count"></small></h2>
+<div id="devices"></div></section>
+<section><h2>공유 범위</h2><p>등록한 기기에서 앱을 열고 음량을 조절하며 CPU·RAM을 볼 수 있습니다. 화면과 대화 내용은 보내지 않습니다.</p>
+<label><input type="checkbox" id="usage"> AI 잔여량과 초기화 시각 공유</label>
+<p class="dim">켜면 연결 중인 기기에 한해 설치된 도구에서 조회합니다. 로그인 정보는 보내지 않습니다.</p></section></div>
+</div>
+<section class="foot"><div><strong id="url"></strong><details><summary>인증서 SHA-256 지문</summary><code id="fingerprint"></code>
+<p>처음 연결할 때 주소와 지문이 일치하는지 확인하세요. 확인할 수 없다면 연결하지 마세요.</p></details></div>
+<button id="stop" class="plain">무선 연결 끄기</button></section></div>
+<p id="alert" role="status"></p>
+</main></body></html>
