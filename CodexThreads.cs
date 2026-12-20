@@ -71,7 +71,7 @@ namespace MyDesk
                     var clock=Stopwatch.StartNew();
                     var writer=process.StandardInput;
                     writer.AutoFlush=true;
-                    writer.WriteLine(@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""mydesk"",""version"":""0.3.0""}}}");
+                    writer.WriteLine(@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""mydesk"",""version"":""0.4.0""}}}");
                     for(int id=1;id<=2;) {
                         int remaining=18000-(int)clock.ElapsedMilliseconds;
                         if(remaining<=0) throw new TimeoutException();

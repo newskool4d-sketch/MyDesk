@@ -16,6 +16,7 @@ namespace MyDesk
         static readonly string[] Names={"codex","claude","antigravity","antigravity ide","chatgpt","obsidian",
             "hwp","excel","powerpnt","notepad","calculatorapp","calculator","taskmgr"};
         static readonly string[] Providers={"codex","claude","antigravity"};
+        static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MyDesk");
 
         static object Dispatch(string[] command,Metrics meters,Controls controller)
         {
@@ -25,7 +26,11 @@ namespace MyDesk
                 stats["running"]=((string[])stats["running"]).Select(n=>n.ToLowerInvariant()).Where(Names.Contains).ToArray();
                 object sound=null;
                 try{sound=Audio.Read();}catch{}
-                return new {stats,sound};
+                return new {stats,sound,buttons=PersonalActions.Catalog(Home,true)};
+            }
+            if(command.Length==1 && id.StartsWith("local:",StringComparison.Ordinal)){
+                PersonalActions.Run(Home,id,true,controller);
+                return new {ok=true};
             }
             if(command.Length==1 && Apps.Contains(id)){
                 controller.Launch(id,null);

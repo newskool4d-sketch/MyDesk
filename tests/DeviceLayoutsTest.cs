@@ -92,6 +92,16 @@ class DeviceLayoutsTest
             guard.Observe("ipad",false,clone),"direct swap");
         guard.Reset();
         Check(!guard.Observe("ipad",true,never) && !guard.Observe("ipad",false,never),"respect manual mode");
+        var custom=new DeviceLayouts(folder,false);
+        custom.Select("iphone");
+        string board="{\"active\":-1,\"pages\":[]}";
+        string rev=custom.Revision;
+        Check(custom.SaveBoard(rev,"A",board)&&custom.Save(rev,"B","dark","auto")&&custom.Current.Boards["A"]==board,"board survives mode change");
+        Check(!custom.SaveBoard(rev,"../B",board)&&!custom.SaveBoard(rev,"C","{"+new string('한',24000)+"}"),"reject invalid board path or oversized data");
+        custom.Select("ipad");
+        Check(custom.Current.Boards.Count==0&&!custom.SaveBoard(rev,"A",board),"reject stale board save");
+        var reloaded=new DeviceLayouts(folder,true);
+        Check(reloaded.Select("iphone")&&reloaded.Current.Boards.Count==1&&reloaded.Current.Boards["A"]==board,"persist board for phone only");
         Console.WriteLine("PASS {0} persistent profiles and extension checks",checks);
     }
 }

@@ -23,7 +23,7 @@ function put(file,source,contents){
     if(source)fs.copyFileSync(source,name);else fs.writeFileSync(name,contents);
     console.log(file);
 }
-for(const file of ['WIRELESS.md','ui/icons.js','ui/typography.js','ui/favorites.js','wireless/store.cjs','wireless/server.cjs','wireless/main.cjs',
+for(const file of ['WIRELESS.md','ui/icons.js','ui/typography.js','ui/favorites.js','ui/board-model.js','ui/boards.js','ui/boards.css','wireless/store.cjs','wireless/server.cjs','wireless/main.cjs',
     'wireless/adapter.cjs','wireless/quota.cjs','wireless/package.json','wireless/package-lock.json',
     'wireless/public/admin.html','wireless/public/admin.js','wireless/public/admin.css',
     'wireless/public/deck.html','wireless/public/deck.js','wireless/public/deck.css','wireless/public/mark.svg']){

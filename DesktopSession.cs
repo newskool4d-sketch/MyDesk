@@ -56,7 +56,7 @@ namespace MyDesk
                 using(System.Diagnostics.Process.Start(info)){}
                 return 0;
             }catch(Exception){
-                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.3.0 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
+                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.4.0 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
                 return 1;
             }
         }
@@ -68,6 +68,10 @@ namespace MyDesk
             var menu=new ContextMenuStrip();
             menu.Items.Add("MyDesk 열기",null,delegate { Open(false); });
             menu.Items.Add("무선 연결 관리…",null,delegate { OpenWireless(); });
+            menu.Items.Add("내 버튼 관리…",null,delegate {
+                PersonalActions.Manage(home);
+                if(dashboard!=null)dashboard.Config();
+            });
             menu.Items.Add("USB 화면에 다시 열기",null,delegate { connection.Resume();CheckConnection(); });
             extend=new ToolStripMenuItem("USB 복제 화면 자동 확장") {
                 Checked=DeviceLayouts.ReadSmall(home,"usb-extend.txt")=="on"

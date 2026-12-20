@@ -29,7 +29,7 @@ foreach($target in $targets){
         continue
     }
     $label=$target.Replace('darwin','mac')
-    $out=Join-Path $dist "MyDesk-0.3.0-$label.zip"
+    $out=Join-Path $dist "MyDesk-0.4.0-$label.zip"
     if(Test-Path -LiteralPath $out){throw 'Archive already exists. Preserve it and increment the release version.'}
     $stage=Join-Path $PSScriptRoot "obj\MyDesk-$label"
     $files=@(& node .\wireless\package.cjs $target $stage)

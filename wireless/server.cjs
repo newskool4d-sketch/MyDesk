@@ -4,7 +4,9 @@ const {randomInt}=require('node:crypto');
 const qr=require('qrcode-generator');
 const {createStore,identity,interfaces,secret,deviceKinds,lifetime}=require('./store.cjs');
 
-const clientFiles=['deck.html','deck.js','deck.css','icons.js','typography.js','favorites.js','mark.svg'];
+const model=require('../ui/board-model.js');
+const common=['icons.js','typography.js','favorites.js','board-model.js','boards.js','boards.css'];
+const clientFiles=['deck.html','deck.js','deck.css',...common,'mark.svg'];
 const adminFiles=['admin.html','admin.js','admin.css','mark.svg'];
 const media={js:'text/javascript',css:'text/css',html:'text/html',svg:'image/svg+xml'};
 const bad=status=>{throw Object.assign(Error('request rejected'),{status})};
@@ -24,7 +26,7 @@ function makeHandler(local,origin,dispatch){
     const allowed=local?adminFiles:clientFiles;
     const assets=new Map();
     for(const file of allowed){
-        const filename=['icons.js','typography.js','favorites.js'].includes(file)?path.join(__dirname,'..','ui',file):path.join(__dirname,'public',file);
+        const filename=common.includes(file)?path.join(__dirname,'..','ui',file):path.join(__dirname,'public',file);
         assets.set('/'+file,{type:media[file.split('.').pop()],data:fs.readFileSync(filename)});
     }
     const rates=new Map();
@@ -45,14 +47,15 @@ function makeHandler(local,origin,dispatch){
             if(req.method!=='POST'||!/^\/api\/[a-z]+$/.test(req.url))bad(405);
             if(req.headers.origin!==base||req.headers['content-type']!=='application/json'||
                 req.headers['x-mydesk']!=='1'||req.headers['sec-fetch-site']==='cross-site')bad(403);
-            if(Number(req.headers['content-length'])>2048)bad(413);
+            const maximum=!local&&req.url==='/api/board'?65536:2048;
+            if(Number(req.headers['content-length'])>maximum)bad(413);
             const ip=req.socket.remoteAddress;
             if(rates.size>512)for(const [key,v] of rates)if(v.until<now())rates.delete(key);
             if(!rates.has(ip)&&rates.size>512)bad(429);
             if(!rates.has(ip)||rates.get(ip).until<now())rates.set(ip,{count:0,until:now()+10000});
             if(++rates.get(ip).count>120)bad(429);
             let size=0;const body=[];
-            for await(const piece of req){size+=piece.length;if(size>2048)bad(413);body.push(piece)}
+            for await(const piece of req){size+=piece.length;if(size>maximum)bad(413);body.push(piece)}
             let obj;
             try{obj=JSON.parse(Buffer.concat(body).toString('utf8'))}catch{bad(400)}
             if(!obj||Array.isArray(obj)||typeof obj!=='object')bad(400);
@@ -114,12 +117,26 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
         }
         const device=store.find(cookie(req));
         if(!device)bad(401);
-        const {id,kind,mode,theme}=device;
+        const {id,kind}=device;
         seen.set(id,now());
         if(op==='state'){
             const snapshot=await adapter.snapshot(usage);
-            if(!store.find(cookie(req)))bad(401);
-            return {platform:adapter.name,kind,mode,theme,size:device.size,face:device.face,favorites:device.favorites||[],usage,...snapshot};
+            const current=store.find(cookie(req));
+            if(!current)bad(401);
+            return {platform:adapter.name,kind,mode:current.mode,theme:current.theme,size:current.size,face:current.face,
+                favorites:current.favorites||[],boards:current.boards||{},usage,...snapshot};
+        }
+        if(op==='board'){
+            const available=key=>{
+                const [group,item,...extra]=key.split(':');
+                if(extra.length||!item)return false;
+                if(group==='app')return adapter.isApp(item);
+                if(group==='widget')return model.widgets.includes(item);
+                if(group!=='media'||!model.media.includes(item))return false;
+                return ['quieter','louder'].includes(item)?adapter.accepts('volume',50):adapter.accepts(item);
+            };
+            if(!store.setBoard(device,b.mode,b.board,available))bad(400);
+            return {ok:true};
         }
         if(op==='favorites'){
             if(!store.setFavorites(device,b.ids,adapter.isApp))bad(400);
@@ -130,7 +147,7 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
             return {ok:true};
         }
         if(op==='action'){
-            if(typeof b.id!=='string'||b.id.length>30||!adapter.accepts(b.id,b.value))bad(400);
+            if(typeof b.id!=='string'||b.id.length>40||!adapter.accepts(b.id,b.value))bad(400);
             const ok=await adapter.perform(b.id,b.value);
             return {ok};
         }

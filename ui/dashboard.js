@@ -359,12 +359,91 @@ function VariantA(){
 }
 function VariantB(){return sideways?VariantA():`<div class="stack">${strip()}${tabs()}${grid()}${sound()}</div>`}
 
+let boardRequest=0,boardPending,stepPending;
+function boardAction(type,id,extra,wait){
+    if(!wait){send(type,id,extra);return}
+    return new Promise(resolve=>{
+        const step=String(++boardRequest);
+        stepPending={step,resolve,timer:setTimeout(()=>{stepPending=null;resolve(false)},7000)};
+        send(type,id,{...extra,step});
+    });
+}
+function boardOptions(){
+    const {revision,boards,favorites}=config.layout||{};
+    const selected=mode;
+    const entries=MyDeskBoards.catalog(appIds.map((id,i)=>[id,apps[i][0],apps[i][1]]),
+        ['prev','play','next','mute','mic','volume'],config.buttons,
+        shortcuts.flatMap((ids,i)=>ids.map((id,n)=>['key:'+profileIds[i]+':'+id,profiles[i][0]+' '+actions[i][n][0],actions[i][n][1],profiles[i][0]+' 단축키'])));
+    for(const id of workApps){
+        const entry=entries.get('app:'+id);
+        entries.set('work:'+id,{...entry,id:'work:'+id,group:'AI 작업창',label:entry.label+' 작업창'});
+    }
+    return {mode,entries,order:favorites?favorites.split(','):phone?phoneApps:appIds,
+        board:boards?.[mode],running:id=>seen.has(id),notify:toast,
+        reading(id){
+            if(workApps.includes(id)){
+                let value,deadline,label;
+                if(id==='antigravity'){
+                    const s=modelState(),r=s.rows.find(r=>r.period==='rolling')||s.rows[0];
+                    value=r?.remaining;deadline=r?.reset;label=s.label;
+                }else{
+                    const name=id==='codex'?'Codex':'Claude',s=quotaState(name);
+                    const weekly=id==='codex'&&s.a===null&&s.b!==null;
+                    value=weekly?s.b:s.a;deadline=weekly?ai[name].weekReset:ai[name].shortReset;label=s.label;
+                }
+                return [percent(value),Number.isFinite(value)?deadline?resetLabel(deadline,unix()):'시각 미제공':label,value];
+            }
+            const n=id==='volume'?audio?.volume:metrics[id];
+            return [percent(n),id==='volume'&&audio?.muted?'음소거':id==='ram'&&Number.isFinite(metrics.usedGB)?fmt(metrics.usedGB)+' GB':'',n];
+        },
+        run(key,wait=false){
+            const [group,id,cmd]=key.split(':');
+            if(group==='widget'){
+                if(id==='time')return showDetail('pc');
+                if(id==='volume')return showDetail('audio');
+                showDetail(workApps.includes(id)?apps[appIds.indexOf(id)][0]:id.toUpperCase());
+                if(workApps.includes(id)&&!pending.has(id))send('check',id);
+            }else if(group==='media'){
+                if(id==='quieter'||id==='louder'){
+                    if(!Number.isFinite(audio?.volume)){toast('음량을 확인할 수 없습니다.');return false}
+                    send('media','volume',{value:String(Math.max(0,Math.min(100,audio.volume+(id==='louder'?5:-5))))});
+                }else send('media',id,{value:'0'});
+            }else if(group==='app')return boardAction('launch',id,{},wait);
+            else if(group==='work')send('work',id);
+            else if(group==='key')return boardAction('shortcut',cmd,{profile:id},wait);
+            else if(group==='local')return boardAction('personal',key,{},wait);
+        },
+        save(board){
+            return new Promise((resolve,reject)=>{
+                if(!host||!revision||boardPending||revision!==config.layout?.revision)return reject();
+                const request=String(++boardRequest);
+                boardPending={request,resolve,reject,timer:setTimeout(()=>{
+                    boardPending=null;reject();
+                },6000)};
+                send('board',selected,{revision,data:JSON.stringify(board),request});
+            });
+        }
+    };
+}
+function editBoard(){
+    dialog.close();
+    MyDeskBoards.open(boardOptions());
+}
 function render(){
     screenEl.className=phone?'phone':'pad';
-    screenEl.innerHTML=head()+({A:VariantA,B:VariantB,C:VariantC}[mode])();
+    const custom=document.createElement('section');
+    if(MyDeskBoards.mount(custom,boardOptions())){
+        screenEl.innerHTML=head();
+        screenEl.append(custom);
+    }else screenEl.innerHTML=head()+({A:VariantA,B:VariantB,C:VariantC}[mode])();
 }
 // Never replace an active key or slider when a background sample arrives.
 function updateData(){
+    if(MyDeskBoards.active){
+        MyDeskBoards.refresh();
+        if(dialog.open&&['RAM','CPU','GPU','Codex','Claude','Antigravity'].includes(detailKey))showDetail(detailKey,true);
+        return;
+    }
     const set=(el,html)=>{
         const row=document.createElement('template');
         row.innerHTML=html.trim();
@@ -412,7 +491,7 @@ function showDetail(k,refresh=false){
     let title=k,body='';
     if(k==='library'){
         title='전체 앱';
-        body=option('즐겨찾기 편집','data-edit-favorites')+'<div class="library">'+apps.map(([text,ic,color],n)=>{
+        body=option(mode+'형 화면 편집','data-edit-screen')+option('즐겨찾기 편집','data-edit-favorites')+'<div class="library">'+apps.map(([text,ic,color],n)=>{
             const id=appIds[n];
             const attr=workApps.includes(id)?`data-work="${id}" aria-label="${text} 작업창 보기"`:`data-launch="${id}"`;
             return `<button ${attr} style="--accent:${color}">${appIcon(ic)}${text}</button>`;
@@ -421,6 +500,7 @@ function showDetail(k,refresh=false){
         title='화면과 앱 설정';
         const device={iphone:'아이폰',ipad:'아이패드'}[config.layout?.device];
         body=(device?line('배치와 테마 자동 저장',device+' · '+mode+'형'):'')+
+            option(mode+'형 화면 편집','data-edit-screen')+option('내 버튼 관리','data-action="buttons"')+
             option('즐겨찾기 편집','data-edit-favorites')+MyDeskText.picker()+
             option(config.full?'창으로 돌아가기':'전체화면','data-action="fullscreen"','F11')+
             option('현재 화면 배치','data-action="phone"',forcePhone?'아이폰 고정':'자동')+
@@ -432,6 +512,9 @@ function showDetail(k,refresh=false){
             '<p>Windows에서 확장 화면을 선택하세요. 기기를 자동으로 감지하지 못한 경우 현재 화면 배치를 눌러 아이폰으로 고정할 수 있습니다.</p>'+
             option('작업 표시줄 알림 영역으로 숨기기','data-action="tray"')+
             '<p>좌우 방향키로 배치를 바꿀 수 있습니다. '+(device?'다시 연결하면 이 기기의 마지막 배치와 테마를 불러옵니다.':'USB 기기가 확인되면 아이폰과 아이패드의 배치와 테마를 따로 저장합니다.')+'</p>';
+    }else if(k==='audio'){
+        title='컴퓨터 음량';
+        body='<input type="range" min="0" max="100" aria-label="컴퓨터 음량" value="'+(audio?.volume||0)+'"><output>'+percent(audio?.volume)+'</output>'+option('음소거 전환','data-media="mute"');
     }else if(k==='apps'){
         title='앱 실행 경로';
         body=option('화면 설정으로','data-detail="pc"')+
@@ -511,13 +594,29 @@ function showDetail(k,refresh=false){
 }
 function handleMessage({data:m}){
     switch(m.type){
+        case 'stepResult':
+            if(stepPending&&m.step===stepPending.step){
+                clearTimeout(stepPending.timer);stepPending.resolve(m.ok);stepPending=null;
+            }
+            break;
+        case 'boardSaved':
+            if(boardPending&&m.request===boardPending.request){
+                clearTimeout(boardPending.timer);
+                if(m.ok){boardPending.resolve();toast('화면을 저장했습니다.')}
+                else boardPending.reject();
+                boardPending=null;
+            }
+            break;
         case 'config': {
             const changed=m.layout && (m.layout.revision!==config.layout?.revision || m.layout.device!==config.layout?.device);
             const moved=config.displays.find(d=>d.current)?.index!==m.displays.find(d=>d.current)?.index;
-            const reordered=m.layout?.favorites!==config.layout?.favorites;
+            const reordered=m.layout?.favorites!==config.layout?.favorites||
+                m.layout?.boards?.[mode]!==config.layout?.boards?.[mode]||
+                JSON.stringify(m.buttons)!==JSON.stringify(config.buttons);
             config=m;
             if(m.layout)MyDeskText.apply(m.layout.size,m.layout.face);
             if(changed){
+                MyDeskBoards.close();
                 MyDeskFavorites.close();
                 if(dialog.open)dialog.close();
                 moving=false;
@@ -544,7 +643,7 @@ function handleMessage({data:m}){
             break;
         case 'foreground':
             currentApp=m.profile;
-            if(autoProfile&&currentApp&&profileIds.includes(currentApp)&&!dialog.open&&tab!==profileIds.indexOf(currentApp)&&!moving){
+            if(autoProfile&&!MyDeskBoards.active&&!MyDeskBoards.editing&&currentApp&&profileIds.includes(currentApp)&&!dialog.open&&tab!==profileIds.indexOf(currentApp)&&!moving){
                 tab=profileIds.indexOf(currentApp);if(mode!=='C')render();
             }
             break;
@@ -564,7 +663,7 @@ function handleMessage({data:m}){
             else saveQuota(m.id==='codex'?'Codex':'Claude',m.value||{});
             updateData();break;
         case 'launched':
-            if(autoProfile&&profileIds.includes(m.id)&&mode!=='C'){tab=profileIds.indexOf(m.id);render()}
+            if(autoProfile&&!MyDeskBoards.active&&profileIds.includes(m.id)&&mode!=='C'){tab=profileIds.indexOf(m.id);render()}
             toast(m.message);break;
         case 'notice':
             if(detailKey==='Codex'&&dialog.open&&/Codex.*초/.test(m.message)){
@@ -604,6 +703,7 @@ document.addEventListener('click',event=>{
         if(config.layout)saveLayout();
         else send('theme',theme);
     }
+    else if('editScreen' in d)editBoard();
     else if('editFavorites' in d)editFavorites();
     else if(d.mode)setMode(d.mode);
     else if(d.detail){
@@ -640,6 +740,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{if(e.target.type==='range')e.target.blur()});
 document.addEventListener('keydown',e=>{
+    if(MyDeskBoards.editing)return;
     if(e.key==='F11'){e.preventDefault();dialog.close();send('fullscreen');return}
     if(dialog.open||$('#favorites')||e.target.matches('input,select,textarea,[contenteditable]')||e.altKey||e.metaKey||e.ctrlKey)return;
     if(e.key==='Escape'){e.preventDefault();send('escape');return}
@@ -653,6 +754,7 @@ window.addEventListener('resize',()=>{
 setInterval(()=>{
     $('.time').textContent=clock();
     tickResets();
+    MyDeskBoards.refresh();
     const id=detailKey.toLowerCase();
     if(dialog.open&&blockedUntil[id]){
         if(blockedUntil[id]<=unix())delete blockedUntil[id];

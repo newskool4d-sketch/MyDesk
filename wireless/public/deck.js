@@ -22,7 +22,7 @@ if(!apple)for(const b of document.querySelectorAll('[data-kind]')){
 }
 let state=null,connected=false,claim=null,polling=false,mode,theme,actionBusy=false,saveCount=0,saveChain=Promise.resolve(),saveVersion=0;
 let layoutKey='',volumeUntil=0,noticeTimer,detail='',joined=false,joining=false;
-const samples={cpu:[],ram:[]};
+const samples={cpu:[],ram:[],gpu:[]};
 const percent=n=>Number.isFinite(n)?Math.round(n)+'%':'—';
 const fmt=n=>Number.isFinite(n)?n.toFixed(1):'—';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -44,9 +44,10 @@ function choose(value){
     document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));
 }
 function showPairing(message){
+    MyDeskBoards.close();
     MyDeskFavorites.close();
     connected=false;state=null;layoutKey='';joined=false;claim=null;
-    samples.cpu.length=samples.ram.length=0;
+    samples.cpu.length=samples.ram.length=samples.gpu.length=0;
     el('detail').close();el('app').hidden=true;el('pairing').hidden=false;
     el('register').hidden=false;el('hint').textContent=message;el('code').hidden=true;
     el('retry').hidden=true;el('toast').hidden=true;el('join').disabled=false;
@@ -79,7 +80,54 @@ function renderChoice(){
     document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
     el('theme').innerHTML=icon(theme==='dark'?'sun':'moon');
     el('theme').setAttribute('aria-label',theme==='dark'?'라이트 모드로 전환':'다크 모드로 전환');
-    layout();
+    renderBoard();
+}
+function boardOptions(){
+    const selected=mode;
+    const entries=MyDeskBoards.catalog(Object.keys(names).map(id=>[id,nameOf(id),names[id][1]]),state.controls,state.buttons);
+    return {mode,entries,order:favorites(),board:state.boards?.[mode],notify,
+        running:id=>state.stats.running.includes(id),
+        reading(id){
+            if(providers.includes(id)){
+                const rows=quotaRows(id),r=id==='claude'?rows.find(r=>r.label==='5시간'):rows.find(r=>r.label.endsWith('단기'))||rows[0];
+                return [percent(r?.left),r?remaining(r):state.usage?'미확인':'공유 꺼짐',r?.left];
+            }
+            const n=id==='volume'?state.sound?.volume:state.stats[id];
+            return [percent(n),id==='volume'&&state.sound?.muted?'음소거':id==='ram'&&Number.isFinite(state.stats.usedGB)?fmt(state.stats.usedGB)+' GB':'',n];
+        },
+        run(key){
+            const [group,id]=key.split(':');
+            if(group==='widget'){
+                if(id==='time')return show('settings');
+                if(id==='volume')return show('audio');
+                return show(id);
+            }
+            if(group==='local')return action(key);
+            if(group==='media'&&['quieter','louder'].includes(id)){
+                const n=state.sound?.volume;
+                if(!Number.isFinite(n)){notify('음량을 확인할 수 없습니다.');return false}
+                return action('volume',Math.max(0,Math.min(100,Math.round(n)+(id==='louder'?5:-5))));
+            }
+            return action(id);
+        },
+        async save(board){
+            if(!connected||selected!==mode)throw Error('offline');
+            ++boardVersion;
+            await api('board',{mode:selected,board});
+            ++boardVersion;
+            if(!state)return;
+            state.boards={...state.boards,[selected]:board};
+            renderBoard();notify('화면을 저장했습니다.');
+        }
+    };
+}
+let boardVersion=0;
+function renderBoard(){
+    const active=MyDeskBoards.mount(el('custom'),boardOptions());
+    el('custom').hidden=!active;
+    el('app').toggleAttribute('data-custom',active);
+    if(active)layoutKey='custom';
+    else {layoutKey='';layout()}
 }
 function change(nextMode,nextTheme){
     if(!connected||!state)return;
@@ -101,7 +149,7 @@ function editFavorites(){
     if(!connected){notify('다시 연결한 뒤 편집하세요.');return}
     el('detail').close();
     const catalog=Object.keys(names).map(id=>({id,label:nameOf(id),icon:appIcon(names[id][1])}));
-    MyDeskFavorites.open(catalog,state.favorites?.length?favorites():[],Number(el('keys').dataset.slots),async ids=>{
+    MyDeskFavorites.open(catalog,state.favorites?.length?favorites():[],Number(el('keys').dataset.slots)||16,async ids=>{
         if(!connected)throw Error('offline');
         await api('favorites',{ids});
         if(!state)return;
@@ -112,7 +160,7 @@ function updateRunning(){
     for(const lamp of document.querySelectorAll('.lamp'))lamp.hidden=!state.stats.running.includes(lamp.parentNode.dataset.id);
 }
 function layout(){
-    if(!state||el('app').hidden)return;
+    if(!state||el('app').hidden||MyDeskBoards.active)return;
     const keys=el('keys'),w=keys.clientWidth,h=keys.clientHeight;
     if(!w||!h)return;
     const gap=parseFloat(getComputedStyle(keys).gap)||8;
@@ -158,6 +206,8 @@ function remaining(row){
 }
 function quotaRows(id){return (state.quotas[id]||[]).filter(r=>(r.reset??r.at+300)>Date.now()/1000)}
 function draw(){
+    MyDeskBoards.refresh();
+    if(Number.isFinite(state.stats.gpu)){samples.gpu.push(state.stats.gpu);if(samples.gpu.length>30)samples.gpu.shift()}
     el('app').toggleAttribute('data-usage',state.usage);
     updateRunning();
     for(const key of ['cpu','ram']){
@@ -178,24 +228,26 @@ function draw(){
     if(Date.now()>volumeUntil){el('volume').value=s?.volume||0;el('level').textContent=percent(s?.volume)}
     el('mute').innerHTML=icon(s?.muted?'mute':'volume');
     el('mute').setAttribute('aria-pressed',!!s?.muted);
-    if(el('detail').open&&detail!=='library'&&detail!=='settings')show(detail,true);
+    if(el('detail').open&&!['library','settings','audio'].includes(detail))show(detail,true);
 }
 async function poll(){
     if(polling||claim||document.hidden)return;
     polling=true;
-    const before=saveVersion;
+    const before=saveVersion,boardBefore=boardVersion;
     try{
         const data=await api('state');
         if(!connected)el('toast').hidden=true;
         const reordered=JSON.stringify(data.favorites)!==JSON.stringify(state?.favorites);
+        if(boardBefore!==boardVersion&&state)data.boards=state.boards;
+        const boardChanged=JSON.stringify(data.boards?.[mode])!==JSON.stringify(state?.boards?.[mode])||
+            JSON.stringify(data.buttons)!==JSON.stringify(state?.buttons);
         state=data;connected=true;el('app').removeAttribute('data-offline');
         if(!joined)boot();
         if(before===saveVersion&&!saveCount&&(mode!==state.mode||theme!==state.theme||!layoutKey||
             state.size!==MyDeskText.size||state.face!==MyDeskText.face)){
             MyDeskText.apply(state.size,state.face);
             mode=state.mode;theme=state.theme;renderChoice();
-        }
-        if(reordered)layout();
+        }else if(boardChanged||reordered)renderBoard();
         draw();
     }catch(e){
         if(e.status===401){
@@ -211,18 +263,23 @@ function show(id,refresh=false){
     if(!state)return;
     detail=id;let title,body;
     const row=(a,b,extra='')=>'<div class="details"><div>'+a+'<small>'+extra+'</small></div><strong>'+b+'</strong></div>';
-    const edit='<button class="editFavorites" data-edit-favorites>즐겨찾기 편집</button>';
+    const edit='<button class="editFavorites" data-edit-screen>'+mode+'형 화면 편집</button>'+
+        '<button class="editFavorites" data-edit-favorites>즐겨찾기 편집</button>';
     if(id==='library'){
         title='전체 앱';body=edit+'<div class="library">'+Object.keys(names).map(keyHTML).join('')+'</div>';
     }else if(id==='settings'){
         title='무선 연결';
         body=edit+row('컴퓨터',state.platform)+row('기기',kindName(state.kind))+row('자동 저장',mode+'형 · '+(theme==='dark'?'다크':'라이트'))+MyDeskText.picker()+
             '<p>화면을 돌리면 표시 영역에 맞춰 버튼이 재배치됩니다. 브라우저에서 홈 화면에 추가할 수 있습니다.</p><button class="cta" id="leave">이 기기 등록 해제</button>';
-    }else if(id==='ram'||id==='cpu'){
+    }else if(id==='audio'){
+        title='컴퓨터 음량';
+        body='<input id="boardVolume" type="range" min="0" max="100" aria-label="컴퓨터 음량" value="'+(state.sound?.volume||0)+'">'+
+            '<button class="cta" data-id="mute">음소거 전환</button>';
+    }else if(id==='ram'||id==='cpu'||id==='gpu'){
         title=id.toUpperCase()+' 사용량';body=row('현재',percent(state.stats[id]))+row('최근 최고',percent(samples[id].length?Math.max(...samples[id]):null));
         if(id==='ram')body+=row('사용 / 전체',fmt(state.stats.usedGB)+' / '+fmt(state.stats.totalGB)+' GB')+
             (state.platform==='macOS'?'<p>전체 메모리에서 여유 메모리를 뺀 값입니다. 캐시를 포함할 수 있습니다.</p>':'');
-        if(Number.isFinite(state.stats.gpu))body+=row('GPU',percent(state.stats.gpu));
+        if(id!=='gpu'&&Number.isFinite(state.stats.gpu))body+=row('GPU',percent(state.stats.gpu));
     }else if(providers.includes(id)){
         title=nameOf(id);const rows=quotaRows(id);
         body=row('앱 상태',state.stats.running.includes(id)?'실행 중':'감지되지 않음')+
@@ -238,13 +295,14 @@ function show(id,refresh=false){
     if(!refresh)el('detail').showModal();
 }
 async function action(id,value){
-    if(!connected||actionBusy){notify(connected?'이전 요청을 처리 중입니다.':'연결 후 다시 시도하세요.');return}
+    if(!connected||actionBusy){notify(connected?'이전 요청을 처리 중입니다.':'연결 후 다시 시도하세요.');return false}
     actionBusy=true;
     try{
         const {ok}=await api('action',{id,value});
         if(!ok)notify('작업을 실행하지 못했습니다. 컴퓨터에서 앱이나 오디오 장치를 확인하세요.');
         else if(Object.hasOwn(names,id))notify(nameOf(id)+' 열기 요청 완료');
-    }catch{notify('결과를 확인할 수 없습니다. 컴퓨터를 확인하세요.')}
+        return ok;
+    }catch{notify('결과를 확인할 수 없습니다. 컴퓨터를 확인하세요.');return false}
     finally{actionBusy=false;volumeUntil=0;poll()}
 }
 el('settings').onclick=()=>show('settings');
@@ -253,6 +311,7 @@ el('library').onclick=el('more').onclick=()=>show('library');
 el('mute').onclick=()=>action('mute');
 el('volume').oninput=e=>{volumeUntil=Date.now()+4000;el('level').textContent=e.target.value+'%'};
 el('volume').onchange=e=>action('volume',Number(e.target.value));
+el('body').onchange=e=>{if(e.target.id==='boardVolume')action('volume',Number(e.target.value))};
 el('settings').innerHTML=icon('tune');el('more').innerHTML=icon('grid');el('close').innerHTML=icon('x');
 el('close').onclick=()=>el('detail').close();
 el('retry').onclick=poll;
@@ -263,7 +322,10 @@ MyDeskText.onChange(()=>{
 });
 document.addEventListener('click',async event=>{
     const btn=event.target.closest('button');if(!btn)return;
-    if(btn.hasAttribute('data-edit-favorites'))editFavorites();
+    if(btn.hasAttribute('data-edit-screen')){
+        if(!connected)return notify('다시 연결한 뒤 편집하세요.');
+        el('detail').close();MyDeskBoards.open(boardOptions());
+    }else if(btn.hasAttribute('data-edit-favorites'))editFavorites();
     else if(btn.dataset.mode)change(btn.dataset.mode,theme);
     else if(btn.dataset.info)show(btn.dataset.info);
     else if(btn.dataset.id){el('detail').close();action(btn.dataset.id)}

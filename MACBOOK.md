@@ -1,4 +1,6 @@
-# MacBook에서 MyDesk 0.3.0 사용하기
+# MacBook에서 MyDesk 사용하기
+
+0.4.0의 무선 화면 편집기는 A·B·C별 프로필과 기기별 저장을 지원합니다. 이번 버전의 [실기기 검증](WIRELESS.md#실기기-검증-결과)은 Windows PC에서 진행했습니다. Mac 빌드와 실행은 확인 전이며, 프로그램·폴더·웹사이트·단축키를 등록하는 **내 버튼 관리**는 Windows 전용입니다.
 
 MacBook에서는 [무선 시작 안내](WIRELESS.md)에 따라 Apple Silicon 또는 Intel용 ZIP을 풀고 `MyDesk Wireless.command`를 엽니다. 같은 Wi-Fi에 연결한 iPhone과 iPad에서 Safari로 등록하면 두 기기를 함께 쓸 수 있습니다. 별도의 화면 확장 드라이버가 필요하지 않습니다.
 
@@ -30,10 +32,10 @@ macOS용 무선 기능은 앱 열기, CPU와 메모리 표시, 음량과 음소�
 
 ## 추가 개발 후보
 
-아래는 별도 네이티브 앱과 화면 확장을 검토할 때 참고할 내용입니다. 0.3.0에는 무선 실행 도구가 포함됩니다.
+아래는 별도 네이티브 앱과 화면 확장을 검토할 때 참고할 내용입니다. 무선 실행 도구는 0.3.0부터 포함됩니다.
 
 1. **Mac에서 동작하는 첫 화면** — 기존 HTML·CSS와 A/B/C 배치를 재사용하고, [WebKit 메시지 처리](https://developer.apple.com/documentation/webkit/wkscriptmessagehandler)와 [NSWorkspace](https://developer.apple.com/documentation/appkit/nsworkspace)로 지정한 앱 실행과 전환부터 구현합니다. Mac의 CPU·RAM을 직접 읽고, 지원하지 않는 지표는 비워 둡니다.
-2. **Mac의 화면 확장** — Safari를 이용한 0.3.0 무선 연결과 별도로 iPad용 Sidecar와 iPhone용 USB 입력을 실기기에서 시험합니다.
+2. **Mac의 화면 확장** — Safari를 이용한 무선 연결과 별도로 iPad용 Sidecar와 iPhone용 USB 입력을 실기기에서 시험합니다.
 3. **AI 상태와 창 미리보기** — Codex·Claude·Antigravity의 Mac용 앱과 CLI에서 실제 조회 가능한 진행 상태, 잔여량, 초기화 시각부터 확인합니다. 제공하지 않는 값은 추정하지 않습니다. Windows 전용 미리보기(`LivePreview.cs`)는 [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit)으로 대체하는 방안을 시험합니다.
 
 **권한은 기능별로 요청합니다.** 다른 앱의 UI를 읽거나 제어할 때는 [손쉬운 사용](https://support.apple.com/ko-kr/guide/mac-help/mh43185/mac), 화면 미리보기를 사용할 때는 [화면 및 시스템 오디오 기록](https://support.apple.com/ko-kr/guide/mac-help/mchld6aa7d23/mac)의 허용 범위를 확인합니다. 사용자가 거절해도 해당 기능만 비활성화하고 기본 화면은 유지하는 방향으로 설계합니다.

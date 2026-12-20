@@ -51,6 +51,20 @@ test('USB preferences seed Apple registration only and stay unchanged after wire
         if(fs.existsSync(dir))fs.rmdirSync(dir);
     }
 });
+test('Windows button references are scoped to the PC catalog, without paths or arguments',async()=>{
+    const id='local:'+'a'.repeat(32),calls=[];
+    const buttons=[{id,label:'메모',kind:'exe',target:'private.exe'}];
+    const adapter=createAdapter('win32',{
+        async sample(){return {stats:{running:[]},buttons}},
+        async perform(key){calls.push(key);return true},close(){}
+    });
+    assert(!adapter.accepts(id));
+    assert.deepEqual((await adapter.snapshot(false)).buttons,[{id,label:'메모',kind:'exe'}]);
+    assert(!adapter.accepts('local:'+'b'.repeat(32))&&!adapter.accepts(id,'argument'));
+    assert(await adapter.perform(id));buttons.length=0;
+    await adapter.snapshot(false);assert(!adapter.accepts(id));assert.deepEqual(calls,[id]);
+});
+
 test('macOS adapter only passes known application names and bounded audio values',async()=>{
     const calls=[];
     const host=macHost(async(exe,args)=>{calls.push([exe,args]);return ''});
@@ -126,6 +140,16 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
         return result.cookies[0].split(';')[0];
     }
     const phone=await pair(start,'iphone'),pad=await pair(await admin('invite'),'ipad');
+    const {make}=require('../ui/board-model.js');
+    const items=[make('app:calc',1,2),make('widget:ram'),make('media:mute'),
+        {...make('macro'),steps:['app:note','app:calc']}];
+    const board={active:0,pages:[{name:'내 화면',cols:3,items}]};
+    await post('board',{mode:'A',board},'',401);
+    await post('board',{mode:'A',board},phone);
+    await post('board',{mode:'D',board},phone,400);
+    for(const t of [make('app:missing'),make('widget:fake'),make('app:calc',4),make('app:calc',0,10),
+        {...make('app:note'),path:'file.exe'},make('macro'),{...make('macro'),steps:['app:calc','macro']}])
+        await post('board',{mode:'A',board:{active:0,pages:[{...board.pages[0],items:[t]}]}},phone,400);
     await post('favorites',{ids:['claude','calc','obsidian']},phone);
     for(const ids of [['calc','calc'],['__proto__'],['volume'],['unknown'],null,'codex',[12]])
         await post('favorites',{ids},phone,400);
@@ -133,6 +157,7 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
     const [a,b]=await Promise.all([post('state',{},phone),post('state',{},pad)]);
     assert.equal(a.mode,'B');assert.equal(b.mode,'C');assert.equal(a.theme,'light');assert.equal(b.theme,'dark');
     assert.deepEqual(a.favorites,['claude','calc','obsidian']);assert.deepEqual(b.favorites,[]);
+    assert.deepEqual(a.boards,{A:board});assert.deepEqual(b.boards,{});
     await post('favorites',{ids:[]},phone);assert.deepEqual((await post('state',{},phone)).favorites,[]);
     assert(!JSON.stringify(a).includes('secret'));assert.deepEqual(b.stats.running,['codex']);
     await post('layout',{mode:'X',theme:'dark'},pad,400);

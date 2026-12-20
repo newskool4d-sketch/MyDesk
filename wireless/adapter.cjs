@@ -4,6 +4,7 @@ const {execFile,spawn}=require('node:child_process');
 const {promisify}=require('node:util');
 const {createInterface}=require('node:readline');
 const {macQuota,publicQuota}=require('./quota.cjs');
+const {localId}=require('../ui/board-model.js');
 
 const apps={
     codex:'Codex',antigravity:'Antigravity',claude:'Claude',chatgpt:'ChatGPT',
@@ -82,10 +83,10 @@ function windowsHost(exe){
     const quotaPipes=Object.fromEntries(providers.map(name=>[name,winPipe(exe,45000)]));
     return {
         async sample(){
-            const {stats,sound}=await bridge.send('sample');
+            const {stats,sound,buttons}=await bridge.send('sample');
             const names=new Set(stats.running);
             stats.running=Object.keys(apps).filter(k=>(windowsNames[k]||[k]).some(n=>names.has(n)));
-            return {stats,sound};
+            return {stats,sound,buttons};
         },
         async perform(id,value){return !!(await bridge.send(id+(id==='volume'?' '+value:''))).ok},
         quota:id=>quotaPipes[id].send('usage '+id),
@@ -99,8 +100,9 @@ function createAdapter(platform=process.platform,backend){
     const exe=fs.existsSync(packaged)?packaged:path.resolve(__dirname,'..','obj','MyDesk','MyDesk.exe');
     const host=backend||(mac?macHost():windowsHost(exe));
     const controls=mac?['volume','mute']:media;
+    const shared=new Set();
     const accepts=(id,value)=>typeof id==='string'&&(id==='volume'?Number.isInteger(value)&&value>=0&&value<=100:
-        (Object.hasOwn(apps,id)||controls.includes(id))&&value===undefined);
+        (Object.hasOwn(apps,id)||controls.includes(id)||!mac&&localId(id)&&shared.has(id))&&value===undefined);
     const results={},next={},pending=new Set();
     let sample,expires=0,lastAction=0;
     return {
@@ -121,12 +123,17 @@ function createAdapter(platform=process.platform,backend){
                 expires=Date.now()+1300;
                 sample=host.sample();
             }
-            const {stats,sound}=await sample;
+            const {stats,sound,buttons}=await sample;
+            const catalog=mac?[]:(buttons||[]).filter(b=>typeof b.id==='string'&&localId(b.id)&&
+                typeof b.label==='string'&&['exe','folder','site','key'].includes(b.kind))
+                .map(({id,kind,label})=>({id,kind,label}));
+            shared.clear();
+            for(const b of catalog)shared.add(b.id);
             const numeric=n=>Number.isFinite(n)?n:null;
             return {stats:{cpu:numeric(stats.cpu),ram:numeric(stats.ram),gpu:numeric(stats.gpu),usedGB:numeric(stats.usedGB),
                 totalGB:numeric(stats.totalGB),running:stats.running.filter(k=>Object.hasOwn(apps,k))},
                 sound:sound?{volume:numeric(sound.volume),muted:!!sound.muted}:null,
-                quotas:usage?{...results}:{},controls};
+                quotas:usage?{...results}:{},controls,buttons:catalog};
         },
         close(){host.close()}
     };

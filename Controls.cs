@@ -377,14 +377,27 @@ namespace MyDesk
 
         internal string Shortcut(string profile, string id)
         {
-            var chords = Chord(profile,id);
+            return DocumentKeys(profile,id,Chord(profile,id));
+        }
+
+        internal string PersonalKey(string profile,string key)
+        {
+            if((profile!="excel" && profile!="hwp" && profile!="ppt") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(key,@"\ACtrl\+(Shift\+)?[A-Z0-9]\z"))
+                throw new InvalidOperationException("단축키와 대상 앱을 확인하세요.");
+            int vk=key[key.Length-1];
+            return DocumentKeys(profile,"custom",new[]{key.Contains("Shift+")?new[]{Ctrl,Shift,vk}:new[]{Ctrl,vk}});
+        }
+
+        string DocumentKeys(string profile,string id,int[][] chords)
+        {
             Observe();
             IntPtr hwnd = previous;
             int pid = previousPid;
             if (Profile != profile || pid == 0 || hwnd == IntPtr.Zero ||
                 OfficeProfile(ProcessName(pid)) != profile || pid != Pid(hwnd))
                 throw new InvalidOperationException("PC에서 대상 문서 창을 먼저 선택해 주세요.");
-            if (!MatchesWindow(profile, id, WindowClass(hwnd), GetWindow(hwnd,4) != IntPtr.Zero))
+            if (!MatchesWindow(profile, id=="custom"&&profile=="ppt"?"start":id, WindowClass(hwnd), GetWindow(hwnd,4) != IntPtr.Zero))
                 throw new InvalidOperationException(profile == "ppt" && id != "start" && id != "current"
                     ? "PowerPoint 슬라이드 쇼 화면을 먼저 선택해 주세요."
                     : "대화 상자를 닫고 문서 편집 창을 선택해 주세요.");

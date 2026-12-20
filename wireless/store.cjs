@@ -66,9 +66,15 @@ function createStore(dir){
         commit(devices.map(d=>d===device?{...d,favorites:ids.slice()}:d));
         return true;
     }
+    function setBoard(device,mode,board,available){
+        if(!devices.includes(device)||!validLayout(mode,device.theme)||
+            !require('../ui/board-model.js').valid(board,available))return false;
+        commit(devices.map(d=>d===device?{...d,boards:{...d.boards,[mode]:board}}:d));
+        return true;
+    }
     function revoke(id){commit(devices.filter(d=>d.id!==id))}
     function list(){return devices.filter(d=>d.until>Date.now()).map(({id,kind,mode,theme,until})=>({id,kind,mode,theme,until}))}
-    return {add,find,setLayout,setFavorites,revoke,list};
+    return {add,find,setLayout,setFavorites,setBoard,revoke,list};
 }
 
 // Per-address TLS identity. Do not modify the system trust store or install a CA.

@@ -15,8 +15,8 @@ using Timer = System.Windows.Forms.Timer;
 
 [assembly: AssemblyTitle("MyDesk")]
 [assembly: AssemblyProduct("MyDesk")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyFileVersion("0.4.0.0")]
 
 namespace MyDesk
 {
@@ -414,18 +414,18 @@ namespace MyDesk
             PaintTheme();
         }
 
-        void Config()
+        internal void Config()
         {
             SelectLayout();
             var saved=layouts.Current;
             var layout=new {device=layouts.Device,revision=layouts.Revision,mode=saved.Mode,forcePhone=saved.ForcePhone,
-                size=saved.TextSize,face=saved.Face,favorites=saved.Favorites};
+                size=saved.TextSize,face=saved.Face,favorites=saved.Favorites,boards=saved.Boards};
             var displays=Screen.AllScreens.Select((s,i)=>new {
                 index=i, width=s.Bounds.Width,height=s.Bounds.Height,primary=s.Primary,
                 current=s.DeviceName==Screen.FromControl(this).DeviceName
             }).ToArray();
             var paths=bindings.ToDictionary(k=>k.Key,k=>Path.GetFileName(k.Value));
-            Send(new { type="config", full, layout, displays, paths, bindable, theme=dark?"dark":"light" });
+            Send(new { type="config", full, layout, displays, paths, bindable, buttons=PersonalActions.Catalog(home,false),theme=dark?"dark":"light" });
         }
 
         static string Field(Dictionary<string,object> msg,string key) {
@@ -437,11 +437,14 @@ namespace MyDesk
         {
             if(stopped)return;
             if(e.Source!="about:blank") { stage="unexpected message origin"; return; }
+            string step="";
+            bool accepted=false;
             try {
                 string input=e.WebMessageAsJson;
-                if(input.Length>1024) return;
+                if(input.Length>140000) return;
                 var message=json.Deserialize<Dictionary<string,object>>(input);
                 string type=Field(message,"type"), id=Field(message,"id");
+                if(type!="board"&&input.Length>1024)return;
                 if(type=="ready" && !ready){
                     stage="sample"; ready=true;
                     Config(); Sample();
@@ -452,6 +455,7 @@ namespace MyDesk
                     return;
                 }
                 if(!ready || verify) return;
+                if(type=="launch" || type=="personal" || type=="shortcut")step=Field(message,"step");
                 int n;
                 switch(type){
                     case "work": Work(id);break;
@@ -460,13 +464,24 @@ namespace MyDesk
                         string file; bindings.TryGetValue(id,out file);
                         if(file!=null && (!LocalExe(file)||!File.Exists(file))) {Notify("설정에서 실행 파일을 다시 선택하세요.");break;}
                         string messageText=controller.Launch(id,file);
+                        accepted=true;
                         Send(new { type="launched",id,message=messageText });
                         break;
-                    case "shortcut": Notify(controller.Shortcut(Field(message,"profile"),id)); break;
+                    case "shortcut": Notify(controller.Shortcut(Field(message,"profile"),id));accepted=true;break;
                     case "media": if(Int32.TryParse(Field(message,"value"),out n)) Media(id,n);break;
                     case "check":
                     case "limits": if(quotaFeeds.ContainsKey(id))ReadLimits(id,true,type=="limits");break;
                     case "layout": SaveLayout(message);break;
+                    case "board":
+                        bool ok=false;
+                        try{
+                            ok=!SelectLayout() && layouts.SaveBoard(Field(message,"revision"),id,Field(message,"data"));
+                        }catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+                        Config();
+                        Send(new {type="boardSaved",ok,request=Field(message,"request")});
+                        break;
+                    case "buttons": PersonalActions.Manage(home);Config();break;
+                    case "personal": PersonalActions.Run(home,id,false,controller);accepted=true;break;
                     case "favorites":
                         try {
                             if(SelectLayout() || !message.ContainsKey("id") || !(message["id"] is string) ||
@@ -505,6 +520,7 @@ namespace MyDesk
                 }
             } catch(InvalidOperationException ex){ Notify(ex.Message); }
             catch(Exception){Notify("실행하지 못했습니다. 앱 경로와 현재 창을 확인하세요.");}
+            finally{if(step!="")Send(new {type="stepResult",step,ok=accepted});}
         }
 
         void PollLimits()

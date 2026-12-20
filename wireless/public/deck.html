@@ -4,7 +4,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="MyDesk">
 <meta name="theme-color" content="#101827"><title>MyDesk</title>
 <link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/deck.css">
-<script defer src="/icons.js"></script><script defer src="/typography.js"></script><script defer src="/favorites.js"></script><script defer src="/deck.js"></script></head>
+<link rel="stylesheet" href="/boards.css">
+<script defer src="/icons.js"></script><script defer src="/typography.js"></script><script defer src="/favorites.js"></script>
+<script defer src="/board-model.js"></script><script defer src="/boards.js"></script><script defer src="/deck.js"></script></head>
 <body>
 <main id="pairing">
 <section id="card"><img src="/mark.svg" width="46" alt=""><h1>MyDesk</h1>
@@ -19,6 +21,7 @@
 <header><button id="library" aria-label="전체 앱"><img src="/mark.svg" alt=""><span>MyDesk</span><i id="dot"></i></button>
 <nav aria-label="배치 선택"><button data-mode="A" aria-label="A 기본형">A <span>기본형</span></button><button data-mode="B" aria-label="B 버튼 중심">B <span>버튼 중심</span></button><button data-mode="C" aria-label="C 모니터링">C <span>모니터링</span></button></nav>
 <div id="tools"><button id="theme" aria-label="테마 전환"></button><button id="settings" aria-label="무선 설정"></button></div></header>
+<section id="custom" hidden></section>
 <div id="content">
 <section id="signals"><div id="stats"></div><div id="quota"></div></section>
 <section id="keys" aria-label="앱 실행"></section>

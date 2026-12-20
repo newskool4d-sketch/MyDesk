@@ -16,6 +16,7 @@ namespace MyDesk
             internal int TextSize=100;
             internal string Face="system";
             internal string Favorites="";
+            internal Dictionary<string,string> Boards=new Dictionary<string,string>();
         }
 
         readonly string folder;
@@ -66,7 +67,7 @@ namespace MyDesk
             if(revision!=Revision || !Valid(mode,theme,shape))return false;
             var previous=Current;
             cache[Device]=new Layout {Mode=mode,Theme=theme,ForcePhone=shape=="phone",
-                TextSize=previous.TextSize,Face=previous.Face,Favorites=previous.Favorites};
+                TextSize=previous.TextSize,Face=previous.Face,Favorites=previous.Favorites,Boards=previous.Boards};
             if(Device!="pc") WriteSmall(folder,"layout-"+Device+".txt","v1|"+mode+"|"+theme+"|"+shape);
             else if(previous.Theme!=theme) WriteSmall(folder,"theme.txt",theme);
             return true;
@@ -94,8 +95,22 @@ namespace MyDesk
             Current.Favorites=ids;
             return true;
         }
+        // Opaque UI data only. The page validates the schema before rendering.
+        // Device and mode are fixed keys. Executable paths are never resolved from a board.
+        internal bool SaveBoard(string revision,string mode,string data)
+        {
+            if(revision!=Revision || !Valid(mode,"light","auto") || String.IsNullOrEmpty(data) ||
+                data[0]!='{' || !data.EndsWith("}") || Encoding.UTF8.GetByteCount(data)>65536)return false;
+            WriteSmall(folder,"board-"+Device+"-"+mode+".json",data);
+            Current.Boards[mode]=data;
+            return true;
+        }
         void ReadPreferences(string device,Layout layout)
         {
+            foreach(string mode in new[]{"A","B","C"}){
+                string board=ReadSmall(folder,"board-"+device+"-"+mode+".json",65536);
+                if(board.Length>0)layout.Boards[mode]=board;
+            }
             string order=ReadSmall(folder,"favorites-"+device+".txt",256);
             if(order.StartsWith("v1|",StringComparison.Ordinal) && ValidFavorites(order.Substring(3)))
                 layout.Favorites=order.Substring(3);
