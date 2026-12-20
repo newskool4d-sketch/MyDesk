@@ -38,8 +38,9 @@ function sizeLayout(){
     const w=innerWidth,h=innerHeight;
     if(!w||!h)return false;
     const ratio=w/h;
-    const landscape=w>=736 && (h<=490 || (ratio>=1.9 && ratio<=2.32) || (forcePhone && w>h));
-    const compact=landscape || forcePhone || w<736 || h>w*1.65;
+    const phoneDisplay=forcePhone||config.layout?.device==='iphone';
+    const landscape=w>=736 && (h<=490 || (ratio>=1.9 && ratio<=2.32) || (phoneDisplay && w>h));
+    const compact=landscape || phoneDisplay || w<736 || h>w*1.65;
     const scale=landscape?Math.min(w/926,h/428):compact?Math.min(w/428,h/926):Math.min(w/1194,h/834);
     const zoom=Math.max(1,scale);
     const root=document.documentElement;
@@ -368,10 +369,16 @@ function updateData(){
     }
     if(dialog.open&&['RAM','CPU','GPU','Codex','Claude','Antigravity'].includes(detailKey))showDetail(detailKey,true);
 }
+function saveLayout(){
+    // The host associates this revision with a physical display, never a screen index from JS.
+    if(config.layout)send('layout',mode,{revision:config.layout.revision,
+        theme:document.documentElement.dataset.theme,shape:forcePhone?'phone':'auto'});
+}
 function setMode(key){
     if(!modes[key]||key===mode)return;
     mode=key;
     render();
+    saveLayout();
     $('#toast').hidden=true;
 }
 function showDetail(k,refresh=false){
@@ -387,16 +394,18 @@ function showDetail(k,refresh=false){
         }).join('')+'</div>';
     }else if(k==='pc'){
         title='화면과 앱 설정';
-        body=option(config.full?'창으로 돌아가기':'전체화면','data-action="fullscreen"','F11')+
+        const device={iphone:'아이폰',ipad:'아이패드'}[config.layout?.device];
+        body=(device?line('배치와 테마 자동 저장',device+' · '+mode+'형'):'')+
+            option(config.full?'창으로 돌아가기':'전체화면','data-action="fullscreen"','F11')+
             option('현재 화면 배치','data-action="phone"',forcePhone?'아이폰 고정':'자동')+
             option('활성 앱에 따라 전환','data-action="auto"',autoProfile?'켜짐':'꺼짐')+
             option('앱 실행 경로','data-detail="apps"')+
             '<div class="metric-label">선택한 화면에서 전체화면으로 열기</div>'+
             config.displays.map(d=>option('화면 '+(d.index+1)+(d.primary?' (기본)':''),'data-display="'+d.index+'"',
             `<span>${d.width} × ${d.height}${d.current?' (현재)':''}</span>`)).join('')+
-            '<p>Windows에서 확장 화면을 선택하세요. 아이폰에 큰 화면용 버튼이 보이면 위의 현재 화면 배치를 눌러 아이폰으로 고정하세요.</p>'+
+            '<p>Windows에서 확장 화면을 선택하세요. 기기를 자동으로 감지하지 못한 경우 현재 화면 배치를 눌러 아이폰으로 고정할 수 있습니다.</p>'+
             option('작업 표시줄 알림 영역으로 숨기기','data-action="tray"')+
-            '<p>좌우 방향키로 배치를 바꿀 수 있습니다. MyDesk는 A형으로 시작합니다.</p>';
+            '<p>좌우 방향키로 배치를 바꿀 수 있습니다. '+(device?'다시 연결하면 이 기기의 마지막 배치와 테마를 불러옵니다.':'USB 기기가 확인되면 아이폰과 아이패드의 배치와 테마를 따로 저장합니다.')+'</p>';
     }else if(k==='apps'){
         title='앱 실행 경로';
         body=option('화면 설정으로','data-detail="pc"')+
@@ -476,16 +485,23 @@ function showDetail(k,refresh=false){
 }
 function handleMessage({data:m}){
     switch(m.type){
-        case 'config':
-            if(forcePhone&&config.displays.find(d=>d.current)?.index!==m.displays.find(d=>d.current)?.index){
-                forcePhone=false;
-                if(sizeLayout())render();
-            }
+        case 'config': {
+            const changed=m.layout && (m.layout.revision!==config.layout?.revision || m.layout.device!==config.layout?.device);
+            const moved=config.displays.find(d=>d.current)?.index!==m.displays.find(d=>d.current)?.index;
             config=m;
+            if(changed){
+                if(dialog.open)dialog.close();
+                moving=false;
+                tab=0;
+                mode=Object.hasOwn(modes,m.layout.mode)?m.layout.mode:'A';
+                forcePhone=m.layout.forcePhone===true;
+            }else if(!m.layout&&moved)forcePhone=false;
             applyTheme(m.theme);
+            if(sizeLayout()||changed)render();
             $('.screenTool').innerHTML=icon(config.full?'collapse':'expand');
             if(dialog.open&&['pc','apps'].includes(detailKey))showDetail(detailKey,true);
             break;
+        }
         case 'sample':
             metrics=m.fields||{};audio=m.sound;lastSample=Date.now();
             const names=new Set((metrics.running||[]).map(n=>n.toLowerCase()));
@@ -552,7 +568,8 @@ document.addEventListener('click',event=>{
     if('themeSwitch' in d){
         const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
         applyTheme(theme);
-        send('theme',theme);
+        if(config.layout)saveLayout();
+        else send('theme',theme);
     }
     else if(d.mode)setMode(d.mode);
     else if(d.detail){
@@ -566,6 +583,7 @@ document.addEventListener('click',event=>{
     else if(d.limits)send('limits',d.limits);
     else if(d.action==='phone'){
         forcePhone=!forcePhone;
+        saveLayout();
         if(sizeLayout())render();
         showDetail('pc',true);
     }

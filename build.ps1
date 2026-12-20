@@ -62,18 +62,30 @@ $arguments = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepag
  '/reference:vendor\WebView2\Microsoft.Web.WebView2.Core.dll,vendor\WebView2\Microsoft.Web.WebView2.WinForms.dll',
  ('/lib:' + (Join-Path (Split-Path -Parent $compiler) 'WPF')),
  '/reference:UIAutomationClient.dll,UIAutomationTypes.dll,WindowsBase.dll',
- ('/out:' + (Join-Path $dest 'MyDesk.exe')),'Program.cs','DesktopSession.cs','IpadDisplay.cs','Metrics.cs','Audio.cs','Controls.cs','Limits.cs',
+ ('/out:' + (Join-Path $dest 'MyDesk.exe')),'Program.cs','DesktopSession.cs','IpadDisplay.cs','DisplayTopology.cs','CloneGuard.cs','DeviceLayouts.cs','Metrics.cs','Audio.cs','Controls.cs','Limits.cs',
  'LiveQuota.cs','AgyQuota.cs','LivePreview.cs','VisibleTasks.cs','CodexThreads.cs','WorkBoard.cs')
 & $compiler @arguments
 if($LASTEXITCODE -ne 0){throw 'MyDesk compilation failed'}
 Copy-Item -LiteralPath 'integrations\ClaudeStatus.ps1' -Destination $helpers -Force
-foreach($doc in @('README.md','THIRD-PARTY.md')){
+foreach($doc in @('README.md','MACBOOK.md','THIRD-PARTY.md')){
  if(Test-Path -LiteralPath $doc){Copy-Item -LiteralPath $doc -Destination $dest -Force}
 }
 if($Package){
- $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.2.0-win-x64.zip'
+ $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.2.1-win-x64.zip'
  if(Test-Path -LiteralPath $archive){throw 'Archive already exists. Preserve it and increment the release version.'}
- Compress-Archive -LiteralPath $dest -DestinationPath $archive -CompressionLevel Optimal
+ # Stage may also contain developer test executables. Package only release files.
+ Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $release=@('MyDesk.exe','README.md','MACBOOK.md','THIRD-PARTY.md','integrations\ClaudeStatus.ps1')+@($hashes.Keys)
+ foreach($file in $release){
+  if(!(Test-Path -LiteralPath (Join-Path $dest $file) -PathType Leaf)){throw "Missing package file $file"}
+ }
+ $null=New-Item -Path (Split-Path -Parent $archive) -ItemType Directory -Force
+ $zip=[IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
+ try{
+  foreach($file in $release){
+   $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dest $file),('MyDesk/'+$file.Replace('\','/')),[IO.Compression.CompressionLevel]::Optimal)
+  }
+ } finally { $zip.Dispose() }
  Get-FileHash -LiteralPath $archive
 }
 Write-Output "Built $dest\MyDesk.exe"

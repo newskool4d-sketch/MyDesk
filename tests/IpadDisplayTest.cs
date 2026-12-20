@@ -20,7 +20,7 @@ class IpadDisplayTest
         Assert(IpadDisplay.IsIosInterface(phone.ToLowerInvariant(),id=>"Apple iPhone"),"case-insensitive USB ID");
         Assert(IpadDisplay.IsIosInterface(phone,id=>"iPhone 13 Pro Max"),"iPhone model name");
         Assert(IpadDisplay.IsIosInterface(phone.Replace("1234","5678"),id=>"iPhone"),"no fixed phone PID");
-        foreach(var description in new[]{null,"","Apple Mobile Device USB Driver","iPod","iPad","iPhone (Recovery Mode)",
+        foreach(var description in new[]{null,"","Apple Mobile Device USB Driver","iPod","iPad (Recovery Mode)","iPhone (Recovery Mode)",
             "Apple Mobile Device (DFU Mode)","iPhone USB Ethernet","Other iPhone"})
             Assert(!IpadDisplay.IsIosInterface(phone,id=>description),"unconfirmed or non-phone device");
         Assert(!IpadDisplay.IsIosInterface(phone.Replace("05AC","1234"),unexpected),"different vendor");
@@ -31,6 +31,25 @@ class IpadDisplayTest
         Func<string,string> identify=id=>"iPhone";
         Assert(IpadDisplay.HasSingleDevice(new[]{phone,phone.Replace("MI_00","MI_01"),""},identify),
             "composite device counted once");
+        Assert(IpadDisplay.SingleKind(new[]{phone},identify)=="iphone","phone profile");
+        Assert(IpadDisplay.SingleKind(new[]{pad},unexpected)=="ipad","known pad profile");
+        Assert(IpadDisplay.SingleKind(new[]{phone},id=>"Apple iPad")=="ipad","iPad bus label");
+        Assert(IpadDisplay.SingleKind(new[]{phone,pad},identify)==null,"ambiguous kind");
+        Assert(ConnectionState.Key("iphone",null)==null,"no screen");
+        var swap=new ConnectionState();
+        string a=ConnectionState.Key("iphone","screen5"),b=ConnectionState.Key("ipad","screen5");
+        Assert(!swap.Update(a)&&swap.Update(a)&&!swap.Update(b)&&swap.Update(b),"reused screen changes device");
+        Assert(!swap.Update(null)&&!swap.Update(b),"transient absence");
+        swap.Reset();
+        Assert(!swap.Update(b)&&swap.Update(b),"same number after topology loss");
+        swap.Pause("ipad");
+        Assert(swap.Paused("ipad") && swap.Paused("ipad"),"manual close survives viewer restart");
+        Assert(swap.Paused(null) && swap.Paused("ipad"),"ignore one failed USB scan");
+        Assert(swap.Paused("iphone") && !swap.Paused("iphone"),"manual hold lifted for another device");
+        swap.Pause("iphone");
+        Assert(swap.Paused(null) && !swap.Paused(null) && !swap.Paused("iphone"),"unplug releases manual choice");
+        swap.Pause("iphone");swap.Resume();
+        Assert(!swap.Paused("iphone") && swap.Active==null,"tray reopen");
         Assert(IpadDisplay.HasSingleDevice(new[]{pad,phone},id=>"Apple Keyboard"),"iPad and unrelated device");
         Assert(!IpadDisplay.HasSingleDevice(new[]{phone,pad},identify),"two possible iOS viewers");
         Assert(!IpadDisplay.HasSingleDevice(new[]{phone,phone.Replace("TEST","TEST2")},identify),"two phones");

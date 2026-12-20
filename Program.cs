@@ -15,8 +15,8 @@ using Timer = System.Windows.Forms.Timer;
 
 [assembly: AssemblyTitle("MyDesk")]
 [assembly: AssemblyProduct("MyDesk")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyFileVersion("0.2.1.0")]
 
 namespace MyDesk
 {
@@ -60,6 +60,15 @@ namespace MyDesk
         WorkBoard board;
         Dictionary<string,string> bindings = new Dictionary<string,string>();
         string fullScreenName;
+        readonly DeviceLayouts layouts;
+        string usbKind,usbScreen;
+        internal event Action AutoDisplayLost;
+        internal event Action ManualPlacement;
+        void ManualMove(Screen screen,bool expand)
+        {
+            if(ManualPlacement!=null)ManualPlacement();
+            MoveScreen(screen,expand);
+        }
         internal bool OnAutoScreen { get; private set; }
         string profile = "";
         bool ready, sampling, full, detailed, stopped, badConfig;
@@ -87,6 +96,7 @@ namespace MyDesk
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;
             dark=!verify && ReadDark(home);
+            layouts=new DeviceLayouts(home,dark);
             BackColor = CanvasColor(dark);
             web.DefaultBackgroundColor = BackColor;
             web.Dock = DockStyle.Fill;
@@ -120,12 +130,44 @@ namespace MyDesk
             };
         }
 
-        internal void OpenOnIpad(Screen target)
+        internal void SetUsbTarget(Screen target,string kind)
         {
+            usbScreen=target==null?null:target.DeviceName;
+            usbKind=target==null?null:kind;
+        }
+
+        internal void OpenOnIos(Screen target,string kind)
+        {
+            if(target==null || target.Primary)return;
+            SetUsbTarget(target,kind);
             StartPosition=FormStartPosition.Manual;
             MoveScreen(target,true);
             OnAutoScreen=true;
             RestoreWindow();
+            // A handle created on first Show can be clamped by Windows to the work area.
+            FitAutoScreen(target);
+        }
+
+        internal void FitAutoScreen(Screen target)
+        {
+            if(!OnAutoScreen || !Visible || !full || target.Primary ||
+                target.DeviceName!=fullScreenName || WindowState==FormWindowState.Minimized)return;
+            if(WindowState!=FormWindowState.Normal)WindowState=FormWindowState.Normal;
+            if(FormBorderStyle!=FormBorderStyle.None)FormBorderStyle=FormBorderStyle.None;
+            if(Bounds!=target.Bounds)Bounds=target.Bounds;
+        }
+
+        internal void RefreshLayout()
+        {
+            if(stopped || !Visible || WindowState==FormWindowState.Minimized)return;
+            var here=Screen.FromControl(this).DeviceName;
+            if(full && fullScreenName!=here && Screen.AllScreens.Any(s=>s.DeviceName==fullScreenName)) {
+                // Windows can move a borderless window to another monitor without an app command.
+                if(ManualPlacement!=null)ManualPlacement();
+                OnAutoScreen=false;
+                fullScreenName=here;
+                Config();
+            } else if(SelectLayout())Config();
         }
 
         internal void RestoreWindow()
@@ -183,7 +225,11 @@ namespace MyDesk
                 if (full && (target==null || (OnAutoScreen && target.Primary))) {
                     // Windows may already have moved the borderless form onto
                     // the laptop. Do not let it cover the user's desktop.
-                    if(OnAutoScreen) Hide();
+                    if(OnAutoScreen) {
+                        Hide();
+                        SetUsbTarget(null,null);
+                        if(AutoDisplayLost!=null)AutoDisplayLost();
+                    }
                     MoveScreen(Screen.PrimaryScreen, false);
                 } else if (full) Bounds=target.Bounds;
                 else if (!screens.Any(s=>s.Bounds.IntersectsWith(Bounds)))
@@ -328,43 +374,55 @@ namespace MyDesk
         }
         internal static bool ReadDark(string folder)
         {
-            string path=Path.Combine(folder,"theme.txt");
-            try {
-                var file=new FileInfo(path);
-                return file.Exists && file.Length<=32 && File.ReadAllText(path,Encoding.UTF8).Trim()=="dark";
-            } catch(IOException) {return false;}
-              catch(UnauthorizedAccessException) {return false;}
+            return DeviceLayouts.ReadSmall(folder,"theme.txt")=="dark";
         }
         internal static void WriteTheme(string folder,string value)
         {
-            if(value!="dark" && value!="light")return;
-            string path=Path.Combine(folder,"theme.txt");
-            string temp=Path.Combine(folder,"theme-"+Guid.NewGuid().ToString("N")+".tmp");
-            try {
-                File.WriteAllText(temp,value,new UTF8Encoding(false));
-                if(File.Exists(path))File.Replace(temp,path,null);
-                else File.Move(temp,path);
-            } finally {if(File.Exists(temp))File.Delete(temp);}
+            if(value=="dark" || value=="light")DeviceLayouts.WriteSmall(folder,"theme.txt",value);
         }
-        void SelectTheme(string value)
+
+        void PaintTheme()
         {
-            if(value!="dark" && value!="light")return;
-            dark=value=="dark";
+            dark=layouts.Current.Theme=="dark";
             BackColor=CanvasColor(dark);
             web.DefaultBackgroundColor=BackColor;
-            try {WriteTheme(home,value);}
-            catch(IOException) {Notify("화면 모드를 저장하지 못해 이번 실행에만 적용했습니다.");}
-            catch(UnauthorizedAccessException) {Notify("화면 모드를 저장하지 못해 이번 실행에만 적용했습니다.");}
+        }
+
+        bool SelectLayout()
+        {
+            string here=full && !Visible?fullScreenName:Screen.FromControl(this).DeviceName;
+            if(!layouts.Select(usbScreen!=null && usbScreen==here?usbKind:null))return false;
+            PaintTheme();
+            if(board!=null)board.Close();
+            return true;
+        }
+
+        void SaveLayout(Dictionary<string,object> msg)
+        {
+            if(SelectLayout()){Config();return;}
+            try {
+                if(!layouts.Save(Field(msg,"revision"),Field(msg,"id"),Field(msg,"theme"),Field(msg,"shape"))) {
+                    Config();
+                    return;
+                }
+            } catch(Exception ex) {
+                if(!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
+                Notify("배치를 저장하지 못했습니다. 이번 실행에만 적용합니다.");
+            }
+            PaintTheme();
         }
 
         void Config()
         {
+            SelectLayout();
+            var saved=layouts.Current;
+            var layout=new {device=layouts.Device,revision=layouts.Revision,mode=saved.Mode,forcePhone=saved.ForcePhone};
             var displays=Screen.AllScreens.Select((s,i)=>new {
                 index=i, width=s.Bounds.Width,height=s.Bounds.Height,primary=s.Primary,
                 current=s.DeviceName==Screen.FromControl(this).DeviceName
             }).ToArray();
             var paths=bindings.ToDictionary(k=>k.Key,k=>Path.GetFileName(k.Value));
-            Send(new { type="config", full, displays, paths, bindable, theme=dark?"dark":"light" });
+            Send(new { type="config", full, layout, displays, paths, bindable, theme=dark?"dark":"light" });
         }
 
         static string Field(Dictionary<string,object> msg,string key) {
@@ -405,20 +463,22 @@ namespace MyDesk
                     case "media": if(Int32.TryParse(Field(message,"value"),out n)) Media(id,n);break;
                     case "check":
                     case "limits": if(quotaFeeds.ContainsKey(id))ReadLimits(id,true,type=="limits");break;
-                    case "theme": SelectTheme(id);break;
+                    case "layout": SaveLayout(message);break;
                     case "configure": Config();break;
                     case "bind": Bind(id,false);break;
                     case "unbind": Bind(id,true);break;
                     case "escape":
                         if(board!=null)board.GoBack();
-                        else if(full)MoveScreen(Screen.FromControl(this),false);
+                        else if(full)ManualMove(Screen.FromControl(this),false);
                         break;
-                    case "fullscreen": MoveScreen(Screen.FromControl(this),!full);break;
+                    case "fullscreen": ManualMove(Screen.FromControl(this),!full);break;
                     case "display":
                         Screen[] screens=Screen.AllScreens;
-                        if(Int32.TryParse(id,out n)&&n>=0&&n<screens.Length)MoveScreen(screens[n],true);
+                        if(Int32.TryParse(id,out n)&&n>=0&&n<screens.Length)ManualMove(screens[n],true);
                         break;
-                    case "tray": Hide();break;
+                    case "tray":
+                        if(ManualPlacement!=null)ManualPlacement();
+                        OnAutoScreen=false;Hide();break;
                 }
             } catch(InvalidOperationException ex){ Notify(ex.Message); }
             catch(Exception){Notify("실행하지 못했습니다. 앱 경로와 현재 창을 확인하세요.");}

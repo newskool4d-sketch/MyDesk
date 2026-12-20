@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
@@ -12,6 +13,12 @@ namespace MyDesk
     internal sealed class DesktopSession : ApplicationContext
     {
         readonly ConnectionState connection=new ConnectionState();
+        readonly CloneGuard clones=new CloneGuard();
+        readonly string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MyDesk");
+        readonly ToolStripMenuItem extend;
+        Screen activeScreen;
+        string activeKind;
+        int settle;
         readonly Timer timer=new Timer { Interval=1000 };
         readonly NotifyIcon tray;
         readonly EventWaitHandle open, standby;
@@ -40,6 +47,12 @@ namespace MyDesk
             this.standby=standby;
             var menu=new ContextMenuStrip();
             menu.Items.Add("MyDesk 열기",null,delegate { Open(false); });
+            menu.Items.Add("USB 화면에 다시 열기",null,delegate { connection.Resume();CheckConnection(); });
+            extend=new ToolStripMenuItem("USB 복제 화면 자동 확장") {
+                Checked=DeviceLayouts.ReadSmall(home,"usb-extend.txt")=="on"
+            };
+            extend.Click+=delegate { ChangeExtension(); };
+            menu.Items.Add(extend);
             menu.Items.Add("기본 모니터로 가져오기",null,delegate { Open(true); });
             menu.Items.Add("종료 (USB 대기 포함)",null,delegate { ExitThread(); });
             tray=new NotifyIcon {Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),
@@ -55,8 +68,12 @@ namespace MyDesk
         {
             if(dashboard==null) {
                 dashboard=new Dashboard(false);
+                dashboard.SetUsbTarget(activeScreen,activeKind);
+                dashboard.AutoDisplayLost+=delegate { connection.Reset();activeScreen=null;activeKind=null; };
+                dashboard.ManualPlacement+=delegate { connection.Pause(activeKind); };
                 tray.Text="MyDesk";
                 dashboard.FormClosed+=delegate {
+                    connection.Pause(activeKind);
                     dashboard=null;
                     if(ending) return;
                     if(!standby.WaitOne(0)) ExitThread();
@@ -69,25 +86,78 @@ namespace MyDesk
         void Open(bool primary)
         {
             var window=Window();
-            if(primary) window.MoveScreen(Screen.PrimaryScreen,false);
+            if(primary) {
+                connection.Pause(activeKind);
+                window.MoveScreen(Screen.PrimaryScreen,false);
+            }
             window.RestoreWindow();
+        }
+
+        void ChangeExtension()
+        {
+            bool enable=!extend.Checked;
+            if(enable && MessageBox.Show("USB 기기 한 대와 spacedesk 복제 화면을 확인하면 Windows를 확장 모드로 바꿉니다. 화면이 잠시 깜빡일 수 있습니다. 켜시겠습니까?",
+                "MyDesk",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            try {
+                DeviceLayouts.WriteSmall(home,"usb-extend.txt",enable?"on":"off");
+                extend.Checked=enable;
+                clones.Reset();
+            } catch(Exception ex) {
+                if(!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
+                tray.ShowBalloonTip(5000,"MyDesk","자동 확장 설정을 저장하지 못했습니다.",ToolTipIcon.Warning);
+            }
         }
 
         void CheckConnection()
         {
-            if(ending) return;
-            if(open.WaitOne(0)) Open(false);
+            if(ending)return;
+            if(open.WaitOne(0))Open(false);
             Screen target;
-            try { target=IpadDisplay.Find(); }
-            catch(System.Security.SecurityException) { return; }
-            catch(UnauthorizedAccessException) { return; }
-            catch(System.IO.IOException) { return; }
-            if(!connection.Update(target==null ? null : target.DeviceName)) return;
-            if(target!=null) {
-                Window().OpenOnIpad(target);
-            } else if(dashboard!=null && dashboard.OnAutoScreen) {
-                dashboard.Hide();
-                dashboard.MoveScreen(Screen.PrimaryScreen,false);
+            string kind;
+            bool paused;
+            try {
+                kind=IpadDisplay.UsbEnabled()?IpadDisplay.UsbKind():null;
+                target=IpadDisplay.FindFor(kind);
+                paused=connection.Paused(kind);
+                if(clones.Observe(kind,target!=null,DisplayTopology.IsSpacedeskClone) && !paused) {
+                    bool requested=extend.Checked && IpadDisplay.UsbEnabled() &&
+                        IpadDisplay.UsbKind()==kind && DisplayTopology.TryExtend();
+                    if(!requested)tray.ShowBalloonTip(6000,"MyDesk",
+                        "화면이 복제 중입니다. Win + P에서 확장을 선택하세요.",ToolTipIcon.Info);
+                    // Wait for the real secondary screen, even after a successful request.
+                }
+            } catch(System.Security.SecurityException) { return; }
+              catch(UnauthorizedAccessException) { return; }
+              catch(IOException) { return; }
+              catch(EntryPointNotFoundException) { return; }
+            string key=ConnectionState.Key(kind,target==null?null:target.DeviceName);
+            if(connection.Update(key)) {
+                activeScreen=target;
+                activeKind=target==null?null:kind;
+                settle=0;
+                if(target!=null) {
+                    if(!paused) {
+                        Window().OpenOnIos(target,kind);
+                        settle=4;
+                    } else if(dashboard!=null)dashboard.SetUsbTarget(target,kind);
+                    tray.Text=kind=="iphone"?"MyDesk · iPhone":"MyDesk · iPad";
+                } else {
+                    tray.Text="MyDesk · iPhone·iPad USB 연결 대기";
+                    if(dashboard!=null) {
+                        dashboard.SetUsbTarget(null,null);
+                        if(dashboard.OnAutoScreen) {
+                            dashboard.Hide();
+                            dashboard.MoveScreen(Screen.PrimaryScreen,false);
+                        }
+                    }
+                }
+            }
+            if(dashboard!=null && key==connection.Active) {
+                if(settle>0 && target!=null) {
+                    settle--;
+                    dashboard.FitAutoScreen(target);
+                }
+                dashboard.RefreshLayout();
             }
         }
 

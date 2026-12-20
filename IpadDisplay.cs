@@ -70,30 +70,50 @@ namespace MyDesk
             return id.StartsWith(@"USB\VID_05AC&PID_12AB&MI_00\", StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static string Kind(string id, Func<string,string> product)
+        {
+            if(String.IsNullOrEmpty(id)) return null;
+            if(IsIpad(id)) return "ipad";
+            const RegexOptions options=RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            if(!Regex.IsMatch(id,@"\AUSB\\VID_05AC&PID_[0-9A-F]{4}&MI_00\\[^\\]+\z",options))return null;
+            var name=(product(id)??"").Trim();
+            if(Regex.IsMatch(name,@"\A(?:Apple )?iPhone(?: 13 Pro Max)?\z",options))return "iphone";
+            if(Regex.IsMatch(name,@"\A(?:Apple )?iPad(?: Pro)?\z",options))return "ipad";
+            return null;
+        }
+
         internal static bool IsIosInterface(string id, Func<string,string> product)
         {
-            if(String.IsNullOrEmpty(id)) return false;
-            if(IsIpad(id)) return true;
-            // Check one interface per device. Never infer the model from an Apple PID alone.
-            const RegexOptions options=RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-            if(!Regex.IsMatch(id,@"\AUSB\\VID_05AC&PID_[0-9A-F]{4}&MI_00\\[^\\]+\z",options)) return false;
-            return Regex.IsMatch(product(id) ?? "",@"\A(?:Apple )?iPhone(?: 13 Pro Max)?\z",options);
+            return Kind(id,product)!=null;
+        }
+
+        internal static string SingleKind(IEnumerable<string> ids, Func<string,string> product)
+        {
+            string found=null;
+            foreach(string id in ids) {
+                string kind=Kind(id,product);
+                if(kind==null)continue;
+                if(found!=null)return null;
+                found=kind;
+            }
+            return found;
         }
 
         internal static bool HasSingleDevice(IEnumerable<string> ids, Func<string,string> product)
         {
-            // A single viewer cannot be attributed to either of two connected iOS devices.
-            return ids.Where(id=>IsIosInterface(id,product)).Take(2).Count()==1;
+            return SingleKind(ids,product)!=null;
         }
 
-        internal static bool UsbPresent()
+        internal static bool UsbPresent() { return UsbKind()!=null; }
+
+        internal static string UsbKind()
         {
             const int presentUsb = 0x100 | 0x01; // PRESENT | FILTER_ENUMERATOR
             int length;
-            if(CM_Get_Device_ID_List_Size(out length, "USB", presentUsb)!=0 || length<2) return false;
+            if(CM_Get_Device_ID_List_Size(out length, "USB", presentUsb)!=0 || length<2) return null;
             var data=new char[length];
-            if(CM_Get_Device_ID_List("USB", data, length, presentUsb)!=0) return false;
-            return HasSingleDevice(new string(data).Split('\0'),UsbProduct);
+            if(CM_Get_Device_ID_List("USB", data, length, presentUsb)!=0) return null;
+            return SingleKind(new string(data).Split('\0'),UsbProduct);
         }
 
         internal static bool UsbEnabled()
@@ -121,12 +141,16 @@ namespace MyDesk
 
         internal static Screen Find()
         {
-            if(SystemInformation.MonitorCount<2) return null;
+            return FindFor(UsbEnabled()?UsbKind():null);
+        }
+
+        internal static Screen FindFor(string kind)
+        {
+            if(kind==null || SystemInformation.MonitorCount<2)return null;
             var names=Adapters().ToArray();
-            if(names.Length!=1) return null;
+            if(names.Length!=1)return null;
             var screens=Screen.AllScreens.Where(s=>!s.Primary).ToArray();
-            bool enabled=UsbEnabled();
-            var target=SelectTarget(names,screens.Select(s=>s.DeviceName).ToArray(),enabled,enabled && UsbPresent());
+            var target=SelectTarget(names,screens.Select(s=>s.DeviceName).ToArray(),true,true);
             return screens.FirstOrDefault(s=>s.DeviceName==target);
         }
     }
@@ -135,8 +159,27 @@ namespace MyDesk
     // cannot trigger a new launch until the device disconnects and returns.
     internal sealed class ConnectionState
     {
-        string previous;
+        string previous,pausedFor,other;
+        bool sawOther;
+
+        // Manual choices belong to the USB attachment, even when Windows changes its display ID.
+        internal void Pause(string kind) { if(kind!=null){pausedFor=kind;sawOther=false;} }
+        internal void Resume() { pausedFor=null;sawOther=false;Reset(); }
+        internal bool Paused(string kind)
+        {
+            if(pausedFor==null)return false;
+            if(kind==pausedFor){sawOther=false;return true;}
+            if(sawOther && kind==other){pausedFor=null;sawOther=false;return false;}
+            other=kind;
+            sawOther=true;
+            return true;
+        }
         internal string Active { get; private set; }
+        internal static string Key(string kind,string screen)
+        {
+            return kind==null || screen==null ? null : kind+"|"+screen;
+        }
+        internal void Reset(){previous=null;Active=null;}
         internal bool Update(string candidate)
         {
             bool changed=candidate==previous && candidate!=Active;
