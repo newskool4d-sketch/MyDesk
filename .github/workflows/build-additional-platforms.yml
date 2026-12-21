@@ -1,0 +1,132 @@
+name: Build MyDesk 0.4.0 additional platforms
+
+on:
+  push:
+    branches:
+      - release-build/v0.4.0-additional-platforms
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 61bd5895e5c78a8427849c7eb812462d463f4acb
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Build Windows x64 ZIP
+        shell: powershell
+        run: .\build-wireless.ps1 -Fetch -WindowsOnly
+      - name: Verify extracted Windows executable and wireless server
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = 'dist\MyDesk-0.4.0-win-x64.zip'
+          Expand-Archive -LiteralPath $archive -DestinationPath verified
+          $app = (Resolve-Path 'verified\MyDesk').Path
+          New-Item -ItemType Directory -Path "$app\tests" | Out-Null
+          Copy-Item tests\wireless.test.cjs "$app\tests\wireless.test.cjs"
+          $node = Join-Path $app 'wireless\runtime\node.exe'
+          & $node -p 'process.platform + " " + process.arch + " " + process.version'
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime failed' }
+          & $node --test "$app\tests\wireless.test.cjs"
+          if ($LASTEXITCODE -ne 0) { throw 'Wireless tests failed' }
+          Push-Location $app
+          try {
+            @'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { spawnSync } = require('node:child_process');
+          assert.equal(process.arch, 'x64');
+          assert.equal(process.platform, 'win32');
+          const exe = path.resolve('MyDesk.exe');
+          const binary = fs.readFileSync(exe);
+          assert.equal(binary.readUInt16LE(0), 0x5a4d);
+          const offset = binary.readUInt32LE(0x3c);
+          assert.equal(binary.readUInt32LE(offset), 0x4550);
+          assert.equal(binary.readUInt16LE(offset + 4), 0x8664);
+          const result = spawnSync(exe, ['--wireless-bridge'], {
+            input: 'sample\nunknown-command\n',
+            encoding: 'utf8',
+            timeout: 20000,
+            windowsHide: true
+          });
+          assert.ifError(result.error);
+          assert.equal(result.status, 0, result.stderr);
+          const [sample, denied] = result.stdout.trim().split(/\r?\n/).map(JSON.parse);
+          assert(Number.isFinite(sample.stats?.ram));
+          assert(Array.isArray(sample.stats.running));
+          assert.deepEqual(denied, {ok: false});
+          console.log('Windows x64 executable and wireless bridge passed');
+          '@ | & $node -
+            if ($LASTEXITCODE -ne 0) { throw 'Windows bridge test failed' }
+          } finally { Pop-Location }
+      - name: Upload verified Windows ZIP
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: mydesk-win-x64
+          path: dist/MyDesk-0.4.0-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  intel-mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 61bd5895e5c78a8427849c7eb812462d463f4acb
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Build Intel Mac x64 ZIP
+        shell: bash
+        run: |
+          npm --prefix wireless ci --ignore-scripts --no-audit --no-fund
+          mkdir -p obj/runtimes-030 dist
+          curl -fSL --retry 2 https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.gz \
+            -o obj/runtimes-030/node-v24.24.0-darwin-x64.tar.gz
+          node wireless/package.cjs darwin-x64 obj/MyDesk > obj/release-files.txt
+          chmod +x 'obj/MyDesk/MyDesk Wireless.command' obj/MyDesk/wireless/runtime/node
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          files = Path('obj/release-files.txt').read_text(encoding='utf-8').splitlines()
+          assert len(files) == len(set(files)) == 81
+          with ZipFile('dist/MyDesk-0.4.0-mac-x64.zip', 'x', compression=ZIP_DEFLATED) as archive:
+              for name in files:
+                  file = Path('obj/MyDesk') / name
+                  assert file.is_file() and not file.is_symlink()
+                  archive.write(file, 'MyDesk/' + name)
+          PY
+      - name: Verify extracted Intel runtime and wireless server
+        shell: bash
+        run: |
+          unzip -t dist/MyDesk-0.4.0-mac-x64.zip
+          unzip -q dist/MyDesk-0.4.0-mac-x64.zip -d verified
+          test -x 'verified/MyDesk/MyDesk Wireless.command'
+          test -x verified/MyDesk/wireless/runtime/node
+          codesign --verify --strict --verbose=2 verified/MyDesk/wireless/runtime/node
+          test "$(verified/MyDesk/wireless/runtime/node -p 'process.platform + " " + process.arch')" = 'darwin x64'
+          mkdir -p verified/MyDesk/tests
+          cp tests/wireless.test.cjs verified/MyDesk/tests/
+          verified/MyDesk/wireless/runtime/node --test verified/MyDesk/tests/wireless.test.cjs
+      - name: Upload verified Intel Mac ZIP
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: mydesk-mac-x64
+          path: dist/MyDesk-0.4.0-mac-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
