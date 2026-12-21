@@ -1,4 +1,4 @@
-# MyDesk 0.4.0 무선 시작 안내
+# MyDesk 0.4.1 무선 시작 안내
 
 컴퓨터와 휴대폰 또는 태블릿을 같은 개인 Wi-Fi에 연결합니다. 무선 모드는 컴퓨터에서 제공하는 터치용 웹 화면입니다. 화면 확장 드라이버와 USB 케이블은 필요하지 않습니다. Windows의 기존 USB 자동 확장과 기기별 설정은 그대로 사용할 수 있습니다.
 
@@ -8,11 +8,11 @@
 
 | 컴퓨터 | 빌드 시 생성되는 패키지 | 무선 관리 화면 열기 |
 | --- | --- | --- |
-| Windows x64 | `MyDesk-0.4.0-win-x64.zip` | `MyDesk Wireless.cmd` 또는 알림 영역의 **무선 연결 관리…** |
-| Apple Silicon Mac | `MyDesk-0.4.0-mac-arm64.zip` | `MyDesk Wireless.command` |
-| Intel Mac | `MyDesk-0.4.0-mac-x64.zip` | `MyDesk Wireless.command` |
+| Windows x64 | `MyDesk-0.4.1-win-x64.zip` | `MyDesk Wireless.cmd` 또는 알림 영역의 **무선 연결 관리…** |
+| Apple Silicon Mac | `MyDesk-0.4.1-mac-arm64.zip` | `MyDesk Wireless.command` |
+| Intel Mac | `MyDesk-0.4.1-mac-x64.zip` | `MyDesk Wireless.command` |
 
-0.4.0은 Windows x64 패키지와 Apple Silicon Mac의 로컬 빌드로 실기기 검증을 진행했습니다. Mac용 패키지는 서명·공증 전 시험판이며 Intel Mac 빌드와 실행은 확인 전입니다. Mac에서 실행하는 동안에는 터미널을 유지합니다. 기기에서 실행이 차단되면 보안 설정을 낮추지 말고 중지하세요.
+0.4.0은 Windows x64 패키지와 Apple Silicon Mac의 로컬 빌드로 실기기 검증을 진행했습니다. 세 플랫폼의 빌드와 무선 자동 테스트는 GitHub Actions에서도 확인했습니다. Mac용 패키지는 서명·공증 전 시험판이며 Intel Mac의 모바일 실기기 검증은 확인 전입니다. Mac에서 실행하는 동안에는 터미널을 유지합니다. 기기에서 실행이 차단되면 보안 설정을 낮추지 말고 중지하세요.
 
 1. 컴퓨터의 기본 브라우저에서 **무선 연결** 관리 화면이 열립니다. 처음에는 이 컴퓨터에서만 접속할 수 있습니다.
 2. 휴대폰과 연결할 네트워크의 사설 IPv4 주소를 선택하고 **무선 연결 켜기**를 누릅니다. VPN이나 가상 어댑터의 주소를 선택하면 연결되지 않을 수 있습니다.
@@ -107,7 +107,7 @@ PC에서는 등록별 저장값과 기존 USB 설정의 유지 여부를 대조�
 | AI 잔여량 | Codex 주간, Claude 5시간 및 주간 조회와 사용자 화면 표시 확인 |
 | 자동 테스트 | 무선 테스트 8개 통과 |
 
-Intel Mac, Antigravity 사용량 표시, Mac의 다중 기기 화면 편집 및 USB 화면 확장은 추가 검증이 필요합니다.
+Intel Mac의 모바일 실기기 연동, Antigravity 사용량 표시, Mac의 다중 기기 화면 편집 및 USB 화면 확장은 추가 검증이 필요합니다.
 
 ### 0.3.0 · Windows PC와 무선 연결
 

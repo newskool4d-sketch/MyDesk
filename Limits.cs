@@ -333,7 +333,7 @@ namespace MyDesk
 
         internal static object Exchange(TextReader reader, TextWriter writer, Stopwatch clock)
         {
-                    writer.WriteLine(@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""mydesk"",""title"":""MyDesk"",""version"":""0.4.0""}}}");
+                    writer.WriteLine(@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""mydesk"",""title"":""MyDesk"",""version"":""0.4.1""}}}");
             writer.Flush();
             for (int id = 1; id <= 2; )
             {

@@ -1,4 +1,10 @@
-# MyDesk 0.4.0 · Windows 및 macOS
+# MyDesk 0.4.1 · Windows 및 macOS
+
+## 0.4.1에서 달라진 점
+
+- Windows x64, Apple Silicon Mac, Intel Mac용 ZIP을 동일 버전으로 자동 빌드하고 검사합니다.
+- GitHub Actions에서 검증된 ZIP과 SHA-256 체크섬을 [릴리스](https://github.com/newskool4d-sketch/MyDesk/releases)에 공개합니다.
+- Windows 실행 파일, 무선 관리 화면과 AI 연동 클라이언트의 버전 정보를 0.4.1로 맞췄습니다.
 
 ## 0.4.0에서 달라진 점
 

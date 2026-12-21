@@ -1,6 +1,6 @@
 # MacBook에서 MyDesk 사용하기
 
-0.4.0의 무선 화면 편집기는 A·B·C별 프로필과 기기별 저장을 지원합니다. 이번 버전의 [실기기 검증](WIRELESS.md#실기기-검증-결과)은 Windows PC와 Apple Silicon Mac에서 진행했습니다. 프로그램·폴더·웹사이트·단축키를 등록하는 **내 버튼 관리**는 Windows 전용입니다.
+0.4.1의 무선 화면 편집기는 A·B·C별 프로필과 기기별 저장을 지원합니다. 0.4.0의 [실기기 검증](WIRELESS.md#실기기-검증-결과)은 Windows PC와 Apple Silicon Mac에서 진행했습니다. 프로그램·폴더·웹사이트·단축키를 등록하는 **내 버튼 관리**는 Windows 전용입니다.
 
 MacBook에서는 [무선 시작 안내](WIRELESS.md)에 따라 Apple Silicon 또는 Intel용 ZIP을 풀고 `MyDesk Wireless.command`를 엽니다. 같은 Wi-Fi에 연결한 iPhone과 iPad에서 Safari로 등록하면 두 기기를 함께 쓸 수 있습니다. 별도의 화면 확장 드라이버가 필요하지 않습니다.
 
@@ -50,4 +50,4 @@ AI 잔여량은 무선 관리 화면에서 **AI 잔여량과 초기화 시각 �
 - [ ] 무선 도구에서 여러 기기를 등록하고 절전 복귀 후에도 배치·테마·글자 설정이 서로 섞이지 않는지 확인합니다.
 - [ ] Mac 앱 실행, AI별 잔여량과 갱신 시각, 권한을 거절했을 때의 동작을 확인합니다.
 
-Apple Silicon Mac(macOS 27.3)에서 설치·실행과 무선 연결, Codex·Claude 잔여량을 검증했습니다. 모바일 기기의 세부 모델별 검증, Intel Mac 및 USB 연결은 추가 확인이 필요합니다.
+Apple Silicon Mac(macOS 27.3)에서 설치·실행과 무선 연결, Codex·Claude 잔여량을 검증했습니다. Intel Mac용 ZIP의 빌드와 무선 자동 테스트는 GitHub Actions에서 확인했습니다. 모바일 기기의 세부 모델별 검증, Intel Mac의 모바일 실기기 연동 및 USB 연결은 추가 확인이 필요합니다.
