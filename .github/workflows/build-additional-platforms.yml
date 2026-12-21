@@ -24,6 +24,7 @@ jobs:
       - name: Build Windows x64 ZIP
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           Add-Type -AssemblyName System.IO.Compression
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           .\build-wireless.ps1 -Fetch -WindowsOnly
@@ -37,7 +38,7 @@ jobs:
           New-Item -ItemType Directory -Path "$app\tests" | Out-Null
           Copy-Item tests\wireless.test.cjs "$app\tests\wireless.test.cjs"
           $node = Join-Path $app 'wireless\runtime\node.exe'
-          & $node -p 'process.platform + " " + process.arch + " " + process.version'
+          & $node --version
           if ($LASTEXITCODE -ne 0) { throw 'Runtime failed' }
           & $node --test "$app\tests\wireless.test.cjs"
           if ($LASTEXITCODE -ne 0) { throw 'Wireless tests failed' }
