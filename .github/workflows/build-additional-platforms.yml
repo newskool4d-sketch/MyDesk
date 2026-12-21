@@ -23,7 +23,10 @@ jobs:
           package-manager-cache: false
       - name: Build Windows x64 ZIP
         shell: powershell
-        run: .\build-wireless.ps1 -Fetch -WindowsOnly
+        run: |
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          .\build-wireless.ps1 -Fetch -WindowsOnly
       - name: Verify extracted Windows executable and wireless server
         shell: powershell
         run: |
