@@ -4,11 +4,14 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 Set-Location -LiteralPath $PSScriptRoot
 if($MacOnly -and $WindowsOnly){throw 'Choose one target switch or neither'}
+$version=(Get-Content -LiteralPath 'wireless\package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid release version in wireless/package.json'}
 $runtime=Join-Path $PSScriptRoot 'obj\runtimes-030'
 $targets=@()
 if(!$MacOnly){$targets+='win-x64'}
 if(!$WindowsOnly){$targets+=@('darwin-arm64','darwin-x64')}
 if($Fetch){
+    $ProgressPreference='SilentlyContinue'
     New-Item -ItemType Directory -Path $runtime -Force|Out-Null
     & npm --prefix .\wireless ci --ignore-scripts --no-audit --no-fund
     if($LASTEXITCODE){throw 'npm ci failed'}
@@ -20,6 +23,7 @@ if($Fetch){
     }
 }
 # package.cjs verifies the pinned digest before extracting any runtime files.
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $dist=Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Path $dist -Force|Out-Null
@@ -29,7 +33,7 @@ foreach($target in $targets){
         continue
     }
     $label=$target.Replace('darwin','mac')
-    $out=Join-Path $dist "MyDesk-0.4.0-$label.zip"
+    $out=Join-Path $dist "MyDesk-${version}-$label.zip"
     if(Test-Path -LiteralPath $out){throw 'Archive already exists. Preserve it and increment the release version.'}
     $stage=Join-Path $PSScriptRoot "obj\MyDesk-$label"
     $files=@(& node .\wireless\package.cjs $target $stage)

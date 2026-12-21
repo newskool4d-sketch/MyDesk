@@ -1,0 +1,176 @@
+name: Build and release MyDesk
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mydesk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      value: ${{ steps.version.outputs.value }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: version
+        name: Check release version
+        shell: bash
+        run: |
+          python3 -B -m unittest discover -s .github/scripts -p test_release.py
+          version="$(python3 .github/scripts/release_archive.py version)"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag must match v$version in wireless/package.json"
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            platform: win-x64
+            target: win-x64
+            arch: x64
+          - runner: macos-15
+            platform: mac-arm64
+            target: darwin-arm64
+            arch: arm64
+          - runner: macos-15-intel
+            platform: mac-x64
+            target: darwin-x64
+            arch: x64
+    name: Build and test ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.value }}
+      PLATFORM: ${{ matrix.platform }}
+      TARGET_PLATFORM: ${{ matrix.target }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Build Windows ZIP
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\build-wireless.ps1 -Fetch -WindowsOnly
+      - name: Build Mac ZIP
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          npm --prefix wireless ci --ignore-scripts --no-audit --no-fund
+          mkdir -p obj/runtimes-030 dist
+          runtime="node-v24.24.0-$TARGET_PLATFORM.tar.gz"
+          curl -fSL --retry 2 "https://nodejs.org/dist/v24.24.0/$runtime" -o "obj/runtimes-030/$runtime"
+          node wireless/package.cjs "$TARGET_PLATFORM" obj/MyDesk > obj/release-files.txt
+          python3 .github/scripts/release_archive.py pack-mac obj/MyDesk obj/release-files.txt \
+            "dist/MyDesk-$RELEASE_VERSION-$PLATFORM.zip"
+      - name: Check ZIP contents and write SHA-256
+        shell: bash
+        run: |
+          python_command=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python_command=python; fi
+          "$python_command" .github/scripts/release_archive.py verify obj/MyDesk \
+            "dist/MyDesk-$RELEASE_VERSION-$PLATFORM.zip" "$PLATFORM"
+      - name: Test extracted Windows package
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive -LiteralPath "dist\MyDesk-${env:RELEASE_VERSION}-win-x64.zip" -DestinationPath verified
+          $app = (Resolve-Path 'verified\MyDesk').Path
+          New-Item -ItemType Directory -Path "$app\tests" | Out-Null
+          Copy-Item tests\wireless.test.cjs "$app\tests\wireless.test.cjs"
+          $node = Join-Path $app 'wireless\runtime\node.exe'
+          & $node --version
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime failed' }
+          & $node --test "$app\tests\wireless.test.cjs"
+          if ($LASTEXITCODE -ne 0) { throw 'Wireless tests failed' }
+          & $node .github/scripts/verify_windows_bridge.cjs $app
+          if ($LASTEXITCODE -ne 0) { throw 'Windows bridge test failed' }
+      - name: Test extracted Mac package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          unzip -q "dist/MyDesk-$RELEASE_VERSION-$PLATFORM.zip" -d verified
+          test -x 'verified/MyDesk/MyDesk Wireless.command'
+          test -x verified/MyDesk/wireless/runtime/node
+          codesign --verify --strict --verbose=2 verified/MyDesk/wireless/runtime/node
+          test "$(verified/MyDesk/wireless/runtime/node -p 'process.arch')" = "$EXPECTED_ARCH"
+          mkdir -p verified/MyDesk/tests
+          cp tests/wireless.test.cjs verified/MyDesk/tests/
+          verified/MyDesk/wireless/runtime/node --test verified/MyDesk/tests/wireless.test.cjs
+      - name: Upload verified ZIP and checksum
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: mydesk-${{ matrix.platform }}
+          path: |
+            dist/MyDesk-${{ env.RELEASE_VERSION }}-${{ matrix.platform }}.zip
+            dist/MyDesk-${{ env.RELEASE_VERSION }}-${{ matrix.platform }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  verify-all:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: mydesk-*
+          path: release-files
+          merge-multiple: true
+      - name: Verify all six artifacts
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+        run: python3 .github/scripts/publish_release.py "$RELEASE_VERSION" release-files
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [version, build, verify-all]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: mydesk-*
+          path: release-files
+          merge-multiple: true
+      - name: Publish all verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+          RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          python3 .github/scripts/publish_release.py "$RELEASE_VERSION" release-files \
+            --publish --repo "$GITHUB_REPOSITORY" --commit "$RELEASE_COMMIT"

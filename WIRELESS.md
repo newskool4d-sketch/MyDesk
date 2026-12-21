@@ -157,3 +157,19 @@ chmod +x 'obj/MyDesk-mac-arm64/MyDesk Wireless.command' obj/MyDesk-mac-arm64/wir
 obj/MyDesk-mac-arm64/wireless/runtime/node --test tests/wireless.test.cjs
 open 'obj/MyDesk-mac-arm64/MyDesk Wireless.command'
 ```
+
+## GitHub에서 자동 릴리스하기
+
+GitHub Actions의 **Build and release MyDesk** 워크플로는 Windows x64, Apple Silicon Mac, Intel Mac용 ZIP과 SHA-256 파일을 만듭니다. 각 플랫폼에서 압축 파일 및 무선 테스트를 확인하고 Windows에서는 실행 파일의 무선 브리지도 실행합니다.
+
+1. 새 버전을 준비할 때 `wireless/package.json`과 `wireless/package-lock.json`의 버전을 같게 갱신합니다. 앱에 표시되는 버전과 Windows 어셈블리·매니페스트 버전도 갱신하고 변경을 main에 반영합니다.
+2. 해당 버전의 태그를 만들고 GitHub에 올립니다. 예를 들어 0.5.0으로 업데이트한 커밋에서 실행합니다.
+
+   ```sh
+   git tag v0.5.0
+   git push origin v0.5.0
+   ```
+
+3. [Actions](https://github.com/newskool4d-sketch/MyDesk/actions)에서 세 플랫폼의 빌드 결과를 확인합니다. 모두 통과하면 ZIP 3개와 체크섬 3개를 같은 태그의 [릴리스](https://github.com/newskool4d-sketch/MyDesk/releases)에 게시합니다.
+
+태그 이름은 `v`와 패키지의 숫자 버전으로 구성합니다. 게시된 기존 릴리스의 다운로드 파일은 덮어쓰지 않습니다. 빌드만 점검하려면 Actions에서 해당 워크플로를 선택한 뒤 **Run workflow**를 실행합니다. 수동 실행 결과는 Actions의 아티팩트에서 내려받을 수 있습니다.

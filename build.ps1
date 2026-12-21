@@ -75,9 +75,12 @@ foreach($doc in @('README.md','MACBOOK.md','THIRD-PARTY.md')){
  if(Test-Path -LiteralPath $doc){Copy-Item -LiteralPath $doc -Destination $dest -Force}
 }
 if($Package){
- $archive=Join-Path $PSScriptRoot 'dist\MyDesk-0.4.0-win-x64.zip'
+ $version=(Get-Content -LiteralPath 'wireless\package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+ if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid release version in wireless/package.json'}
+ $archive=Join-Path $PSScriptRoot "dist\MyDesk-${version}-win-x64.zip"
  if(Test-Path -LiteralPath $archive){throw 'Archive already exists. Preserve it and increment the release version.'}
  # Stage may also contain developer test executables. Package only release files.
+ Add-Type -AssemblyName System.IO.Compression
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $release=@('MyDesk.exe','README.md','MACBOOK.md','THIRD-PARTY.md','integrations\ClaudeStatus.ps1')+@($hashes.Keys)
  $wirelessFiles=@(& node (Join-Path $PSScriptRoot 'wireless\package.cjs') win-x64 $dest)
