@@ -12,7 +12,7 @@
 | Apple Silicon Mac | `MyDesk-0.4.0-mac-arm64.zip` | `MyDesk Wireless.command` |
 | Intel Mac | `MyDesk-0.4.0-mac-x64.zip` | `MyDesk Wireless.command` |
 
-0.4.0은 Windows x64 패키지로 실기기 검증을 진행했습니다. Mac용 패키지는 서명·공증 전 시험판이며 이번 버전에서 Mac 빌드와 실기기 실행은 확인하지 않았습니다. Mac에서 실행하는 동안에는 터미널을 유지합니다. 기기에서 실행이 차단되면 보안 설정을 낮추지 말고 중지하세요.
+0.4.0은 Windows x64 패키지와 Apple Silicon Mac의 로컬 빌드로 실기기 검증을 진행했습니다. Mac용 패키지는 서명·공증 전 시험판이며 Intel Mac 빌드와 실행은 확인 전입니다. Mac에서 실행하는 동안에는 터미널을 유지합니다. 기기에서 실행이 차단되면 보안 설정을 낮추지 말고 중지하세요.
 
 1. 컴퓨터의 기본 브라우저에서 **무선 연결** 관리 화면이 열립니다. 처음에는 이 컴퓨터에서만 접속할 수 있습니다.
 2. 휴대폰과 연결할 네트워크의 사설 IPv4 주소를 선택하고 **무선 연결 켜기**를 누릅니다. VPN이나 가상 어댑터의 주소를 선택하면 연결되지 않을 수 있습니다.
@@ -95,7 +95,19 @@ Windows 알림 영역의 **MyDesk → 내 버튼 관리**에서 프로그램·�
 | 기기별 저장 | 두 기기에서 같은 A형을 선택하고 서로 다른 앱 순서와 테마를 저장했습니다. 아이패드에서 편집하는 동안 아이폰의 저장값은 바뀌지 않았습니다. |
 | 등록 해제와 재등록 | 복원 확인 후 아이폰만 등록 해제하고 다시 등록했습니다. 아이폰은 저장한 프로필 없이 시작했고 아이패드의 프로필은 유지됐습니다. |
 
-PC에서는 등록별 저장값과 기존 USB 설정의 유지 여부를 대조했습니다. 계산기 실행과 새로고침 후 화면 복원은 사용자가 각 기기에서 확인했습니다. 갤럭시 탭의 0.4.0 화면 편집과 Mac에서의 무선 연결은 실기기 확인 전입니다.
+PC에서는 등록별 저장값과 기존 USB 설정의 유지 여부를 대조했습니다. 계산기 실행과 새로고침 후 화면 복원은 사용자가 각 기기에서 확인했습니다. 갤럭시 탭의 0.4.0 화면 편집은 실기기 확인 전입니다.
+
+### 0.4.0 · Apple Silicon Mac과 무선 연결
+
+| 확인한 항목 | 결과 |
+| --- | --- |
+| 빌드 및 실행 | 내장 Node.js 24.24.0 arm64 실행, 무선 관리 화면 열기 |
+| 무선 연결 및 재실행 | 기기 연결, MyDesk 재시작 후 등록 정보와 프로필 저장 파일 유지 |
+| Mac 상태 조회 | CPU·RAM·음량·음소거 상태 조회 |
+| AI 잔여량 | Codex 주간, Claude 5시간 및 주간 조회와 사용자 화면 표시 확인 |
+| 자동 테스트 | 무선 테스트 8개 통과 |
+
+Intel Mac, Antigravity 사용량 표시, Mac의 다중 기기 화면 편집 및 USB 화면 확장은 추가 검증이 필요합니다.
 
 ### 0.3.0 · Windows PC와 무선 연결
 
@@ -109,7 +121,7 @@ PC에서 기기 등록과 기기별 설정 저장을 확인했습니다. 계산�
 
 별도의 Windows 빌드에서 로컬 HTTPS 등록과 복원을 확인했습니다. **화면 배치 모의 시험**은 Chromium·WebKit에서 진행했습니다. 갤럭시 화면 크기는 S9+, S24, A55, Tab S4·S9, Z Fold 6·7의 안팎 화면, Z Flip 6·7의 안쪽 화면을 기준으로 삼았습니다.
 
-**추가 확인이 필요한 환경**은 Mac에서의 무선 연결, 테더링, 갤럭시 스마트폰, 삼성 인터넷, DeX, 폴더블 기기의 실제 접힘 전환, Z Flip 외부 화면, 갤럭시 USB 자동 연결입니다.
+**추가 확인이 필요한 환경**은 테더링, 갤럭시 스마트폰, 삼성 인터넷, DeX, 폴더블 기기의 실제 접힘 전환, Z Flip 외부 화면, 갤럭시 USB 자동 연결입니다.
 
 ## AI 사용량 공유
 
@@ -117,7 +129,9 @@ Claude의 **5시간** 잔여율과 초기화까지 남은 시간은 기본 화�
 
 기본값은 꺼짐입니다. 컴퓨터에서 **AI 잔여량과 초기화 시각 공유**를 켜면 연결된 기기가 상태를 요청할 때 로컬 연동 도구를 조회합니다. Codex와 Antigravity는 약 1분, Claude는 약 2분을 두고 다시 확인합니다. 로컬 도구의 로그인과 제공 정보에 따라 실제 갱신 주기는 달라집니다. 로그인 정보나 원본 기록을 보내지 않으며 확인할 수 없는 값은 비워 둡니다.
 
-Mac에서는 Codex 앱 또는 CLI, 사용량 조회를 지원하는 agy, Claude Code의 상태 줄 기록을 사용합니다. 선택 사항인 `integrations/claude-status.cjs`는 Claude Code가 보내는 상태 줄 입력에서 한도 수치와 시각만 저장합니다. 기존 Claude 설정은 자동으로 변경하지 않습니다.
+Mac에서는 Codex 앱, ChatGPT 앱 내장 Codex CLI 또는 지정된 경로에 설치된 Codex CLI와 사용량 조회를 지원하는 agy를 사용합니다. Codex 계정이 주간 한도만 반환하면 주간 잔여량을 표시합니다.
+
+Claude는 MyDesk 상태 줄 기록과 SPECTRA의 로컬 사용량 기록 중 가장 최근의 유효한 측정값을 사용합니다. 이미 SPECTRA와 Claude Code를 연동했다면 별도 상태 줄 설정이 필요 없습니다. 선택 사항인 `integrations/claude-status.cjs`는 Claude Code가 보내는 상태 줄 입력에서 한도 수치와 시각만 저장합니다.
 
 ## 연결이 안 될 때와 종료 방법
 
@@ -130,3 +144,16 @@ Mac에서는 Codex 앱 또는 CLI, 사용량 조회를 지원하는 agy, Claude 
 ## 소스에서 빌드할 때
 
 Windows 개발 환경에서 Node.js와 npm, 기존 Windows 빌드 도구가 필요합니다. 저장소 루트에서 `.\build-wireless.ps1 -Fetch`를 실행하면 고정 버전의 의존성과 Node.js 압축 파일을 받아 SHA-256을 대조하고 `obj`에서 빌드해 `dist`에 ZIP을 만듭니다. 이미 준비된 환경에서는 `-Fetch`를 생략합니다. 한 플랫폼만 만들 때는 `-WindowsOnly` 또는 `-MacOnly`를 사용합니다. 기존 ZIP이 있으면 덮어쓰지 않습니다.
+
+Apple Silicon Mac에서는 Node.js 22.15 이상과 npm을 설치한 뒤 저장소 루트에서 다음 명령으로 실행 폴더를 만들 수 있습니다. 패키징 스크립트가 고정 버전의 Node.js 압축 파일을 검증합니다.
+
+```sh
+npm --prefix wireless ci --ignore-scripts --no-audit --no-fund
+mkdir -p obj/runtimes-030
+curl -fSL https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz \
+  -o obj/runtimes-030/node-v24.24.0-darwin-arm64.tar.gz
+node wireless/package.cjs darwin-arm64 obj/MyDesk-mac-arm64
+chmod +x 'obj/MyDesk-mac-arm64/MyDesk Wireless.command' obj/MyDesk-mac-arm64/wireless/runtime/node
+obj/MyDesk-mac-arm64/wireless/runtime/node --test tests/wireless.test.cjs
+open 'obj/MyDesk-mac-arm64/MyDesk Wireless.command'
+```

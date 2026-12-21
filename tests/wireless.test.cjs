@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),https=require('node:https'
 const {createHost}=require('../wireless/server.cjs');
 const {privateAddress,identity,createStore,secret}=require('../wireless/store.cjs');
 const {createAdapter,macHost}=require('../wireless/adapter.cjs');
-const {publicQuota,parseAgy,parseCodex}=require('../wireless/quota.cjs');
+const {publicQuota,parseAgy,parseCodex,macQuota}=require('../wireless/quota.cjs');
 const loop='127.0.0.1';
 function temp(t){
     const folder=path.resolve(__dirname,'../test-output');
@@ -76,6 +76,31 @@ test('macOS adapter only passes known application names and bounded audio values
     assert.deepEqual(calls,[['/usr/bin/open',['-a','Calculator']]]);
     await host.perform('volume',27);
     assert.deepEqual(calls[1],['/usr/bin/osascript',['-e','set volume output volume 27']]);
+});
+test('macOS reads the newest valid Claude capture without mixing or exporting other fields',async t=>{
+    const home=await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(),'mydesk-quota-'));
+    t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+    t.mock.method(require('node:os'),'homedir',()=>home);
+    const base=path.join(home,'Library','Application Support');
+    const own=path.join(base,'MyDesk','claude-limits.json');
+    const spectra=path.join(base,'SPECTRA','claude-usage.json');
+    for(const file of [own,spectra])fs.mkdirSync(path.dirname(file),{recursive:true});
+    const now=Math.floor(Date.now()/1000);
+    const record={captured_at:now-10,five_hour:{used_percentage:23,resets_at:now+600},
+        seven_day:{used_percentage:12,resets_at:now+7200},scoped:[{note:'private'}]};
+    const read=async()=>publicQuota(await macQuota('claude'),now,'claude').map(r=>[r.label,r.left]);
+    assert.deepEqual(await read(),[]);
+    fs.writeFileSync(spectra,JSON.stringify(record));
+    assert.deepEqual(await read(),[['5시간',77],['주간',88]]);
+    assert(!JSON.stringify(await macQuota('claude')).includes('private'));
+    fs.writeFileSync(own,JSON.stringify({updated:now-3,shortUsed:60,shortReset:null}));
+    assert.deepEqual(await read(),[['5시간',40]]);
+    fs.writeFileSync(spectra,JSON.stringify({...record,captured_at:now+3600}));
+    assert.deepEqual(await read(),[['5시간',40]]);
+    fs.writeFileSync(spectra,'{');
+    assert.deepEqual(await read(),[['5시간',40]]);
+    fs.writeFileSync(own,JSON.stringify({updated:now-600,shortUsed:60,shortReset:null}));
+    assert.deepEqual(await read(),[]);
 });
 test('provider filters, unknown/expired limits, no raw data',()=>{
     const t=1800000000;

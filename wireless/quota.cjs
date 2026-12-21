@@ -93,19 +93,37 @@ function queryCodex(exe){
         send({id:1,method:'initialize',params:{clientInfo:{name:'mydesk',title:'MyDesk',version:'0.4.0'}}});
     });
 }
+async function macClaudeQuota(home){
+    const base=path.join(home,'Library','Application Support');
+    let best={};
+    // Keep an existing Claude Code status line. Use one complete, valid capture at a time.
+    for(const [folder,name] of [['MyDesk','claude-limits.json'],['SPECTRA','claude-usage.json']]){
+        const file=path.join(base,folder,name);
+        let record;
+        try{
+            const info=await fs.promises.lstat(file);
+            if(!info.isFile()||info.size>(folder==='SPECTRA'?32768:4096))continue;
+            record=JSON.parse(await fs.promises.readFile(file,'utf8'));
+        }catch{continue}
+        if(!record)continue;
+        const spectra=folder==='SPECTRA';
+        const data={updated:spectra?record.captured_at:record.updated};
+        for(const [key,window] of [['short','five_hour'],['week','seven_day']]){
+            const used=spectra?record[window]?.used_percentage:record[key+'Used'];
+            if(!valid(used))continue;
+            data[key+'Left']=100-used;
+            data[key+'Reset']=spectra?record[window]?.resets_at:record[key+'Reset'];
+        }
+        if(data.updated>(best.updated||0)&&publicQuota(data,seconds(),'claude').length)best=data;
+    }
+    return best;
+}
 async function macQuota(id){
     const home=os.homedir();
-    if(id==='claude'){
-        const file=path.join(home,'Library','Application Support','MyDesk','claude-limits.json');
-        const info=await fs.promises.lstat(file);if(!info.isFile()||info.size>4096)return {};
-        const record=JSON.parse(await fs.promises.readFile(file,'utf8'));
-        const data={updated:record.updated};
-        for(const key of ['short','week'])if(valid(record[key+'Used'])){
-            data[key+'Left']=100-record[key+'Used'];data[key+'Reset']=record[key+'Reset'];
-        }
-        return data;
-    }
-    const paths=id==='codex'?['/Applications/Codex.app/Contents/Resources/codex','/opt/homebrew/bin/codex','/usr/local/bin/codex']:
+    if(id==='claude')return macClaudeQuota(home);
+    const paths=id==='codex'?['/Applications/Codex.app/Contents/Resources/codex',
+        '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+        '/opt/homebrew/bin/codex','/usr/local/bin/codex']:
         [path.join(home,'.local','bin','agy'),path.join(home,'.agy','bin','agy'),'/opt/homebrew/bin/agy','/usr/local/bin/agy'];
     const exe=paths.find(p=>fs.existsSync(p));if(!exe)return {};
     if(id==='codex')return queryCodex(exe);
