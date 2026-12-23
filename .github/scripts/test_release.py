@@ -35,6 +35,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Invalid checksum"):
             release.expected_files("1.2.3", self.directory)
 
+    def test_release_highlights_only_use_the_requested_version(self):
+        readme = ("# MyDesk\n\n## 1.2.3에서 달라진 점\n\n- Mac 홈\n- 앱 선택\n"
+                  "\n## 1.2.2에서 달라진 점\n- 이전 버전\n\n## 설치\n")
+        self.assertEqual(release.release_highlights("1.2.3", readme),
+                         "## 1.2.3에서 달라진 점\n\n- Mac 홈\n- 앱 선택\n\n")
+        self.assertEqual(release.release_highlights("1.2.4", readme), "")
+
     def test_new_release_is_created_as_draft_then_published(self):
         draft = {"isDraft": True, "body": release.MARKER, "assets": []}
         complete = {**draft, "assets": self.assets}

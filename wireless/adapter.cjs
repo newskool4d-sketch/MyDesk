@@ -47,10 +47,11 @@ function winPipe(exe,timeout){
     }
     return {send,close:()=>reset(proc)};
 }
-function macHost(run=exec){
+function macHost(run=exec,catalog){
     let prev;
     const script=source=>run('/usr/bin/osascript',['-e',source]);
     return {
+        catalog,
         async sample(){
             const cpus=os.cpus();
             let total=0,idle=0;
@@ -63,13 +64,18 @@ function macHost(run=exec){
                 script('set s to get volume settings\nreturn (output volume of s as text) & "," & (output muted of s as text)').catch(()=>'')
             ]);
             const names=new Set(ps.split('\n').map(line=>path.posix.basename(line.trim()).toLowerCase()));
-            const running=Object.keys(apps).filter(key=>names.has(apps[key].toLowerCase()));
+            const running=catalog?catalog.running(names):Object.keys(apps).filter(key=>names.has(apps[key].toLowerCase()));
             const m=/^(\d{1,3}),(true|false)$/i.exec(volume);
             return {stats:{cpu,ram:Math.round(100*usedGB/totalGB),usedGB,totalGB,running},
                 sound:m?{volume:Number(m[1]),muted:m[2].toLowerCase()==='true'}:null};
         },
-        async perform(id,value){
-            if(Object.hasOwn(apps,id))await run('/usr/bin/open',['-a',apps[id]]);
+        async perform(id,value,browser){
+            if(catalog&&catalog.permits(id)){
+                const args=catalog.args(id,browser);
+                if(!args||value!==undefined)return false;
+                await run('/usr/bin/open',args);
+            }
+            else if(!catalog&&Object.hasOwn(apps,id))await run('/usr/bin/open',['-a',apps[id]]);
             else if(id==='volume'&&Number.isInteger(value)&&value>=0&&value<=100)await script('set volume output volume '+value);
             else if(id==='mute')await script('set volume output muted (not (output muted of (get volume settings)))');
             else return false;
@@ -98,19 +104,20 @@ function createAdapter(platform=process.platform,backend){
     if(!mac&&platform!=='win32')throw Error('Unsupported host');
     const packaged=path.resolve(__dirname,'..','MyDesk.exe');
     const exe=fs.existsSync(packaged)?packaged:path.resolve(__dirname,'..','obj','MyDesk','MyDesk.exe');
-    const host=backend||(mac?macHost():windowsHost(exe));
+    const host=backend||(mac?macHost(exec,require('./mac-apps.cjs').createMacCatalog()):windowsHost(exe));
+    const catalog=mac?host.catalog:undefined;
     const controls=mac?['volume','mute']:media;
     const shared=new Set();
     const accepts=(id,value)=>typeof id==='string'&&(id==='volume'?Number.isInteger(value)&&value>=0&&value<=100:
-        (Object.hasOwn(apps,id)||controls.includes(id)||!mac&&localId(id)&&shared.has(id))&&value===undefined);
+        ((catalog?catalog.permits(id):Object.hasOwn(apps,id))||controls.includes(id)||!mac&&localId(id)&&shared.has(id))&&value===undefined);
     const results={},next={},pending=new Set();
     let sample,expires=0,lastAction=0;
     return {
-        name:mac?'macOS':'Windows',accepts,isApp:id=>typeof id==='string'&&Object.hasOwn(apps,id),
-        async perform(id,value){
+        name:mac?'macOS':'Windows',accepts,catalog,isApp:id=>typeof id==='string'&&Object.hasOwn(apps,id),
+        async perform(id,value,browser){
             if(!accepts(id,value)||Date.now()-lastAction<120)return false;
             lastAction=Date.now();
-            try{return await host.perform(id,value)}catch{return false}finally{expires=0}
+            try{return await host.perform(id,value,browser)}catch{return false}finally{expires=0}
         },
         async snapshot(usage){
             if(usage)for(const id of providers){
@@ -124,16 +131,16 @@ function createAdapter(platform=process.platform,backend){
                 sample=host.sample();
             }
             const {stats,sound,buttons}=await sample;
-            const catalog=mac?[]:(buttons||[]).filter(b=>typeof b.id==='string'&&localId(b.id)&&
+            const published=mac?[]:(buttons||[]).filter(b=>typeof b.id==='string'&&localId(b.id)&&
                 typeof b.label==='string'&&['exe','folder','site','key'].includes(b.kind))
                 .map(({id,kind,label})=>({id,kind,label}));
             shared.clear();
-            for(const b of catalog)shared.add(b.id);
+            for(const b of published)shared.add(b.id);
             const numeric=n=>Number.isFinite(n)?n:null;
             return {stats:{cpu:numeric(stats.cpu),ram:numeric(stats.ram),gpu:numeric(stats.gpu),usedGB:numeric(stats.usedGB),
-                totalGB:numeric(stats.totalGB),running:stats.running.filter(k=>Object.hasOwn(apps,k))},
+                totalGB:numeric(stats.totalGB),running:stats.running.filter(k=>catalog?catalog.isApp(k):Object.hasOwn(apps,k))},
                 sound:sound?{volume:numeric(sound.volume),muted:!!sound.muted}:null,
-                quotas:usage?{...results}:{},controls,buttons:catalog};
+                quotas:usage?{...results}:{},controls,buttons:published};
         },
         close(){host.close()}
     };

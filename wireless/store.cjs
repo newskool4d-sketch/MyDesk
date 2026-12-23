@@ -72,9 +72,37 @@ function createStore(dir){
         commit(devices.map(d=>d===device?{...d,boards:{...d.boards,[mode]:board}}:d));
         return true;
     }
+    // The Mac home is independent of existing A/B/C profiles and Windows USB settings.
+    function setMac(device,patch,catalog){
+        if(!devices.includes(device)||!catalog||!patch||typeof patch!=='object'||Array.isArray(patch))return false;
+        const allowed=['tab','theme','favorites','browser','calendarBrowser'];
+        if(!Object.keys(patch).length||Object.keys(patch).some(key=>!allowed.includes(key)))return false;
+        if('tab' in patch&&![0,1,2].includes(patch.tab))return false;
+        if('theme' in patch&&!['light','dark'].includes(patch.theme))return false;
+        for(const key of ['browser','calendarBrowser']){
+            if(key in patch&&!catalog.validBrowser(patch[key]))return false;
+        }
+        if('favorites' in patch){
+            const ids=patch.favorites,max=['ipad','tablet'].includes(device.kind)?16:12;
+            if(!Array.isArray(ids)||ids.length>max||new Set(ids).size!==ids.length||
+                !ids.every(id=>catalog.permits(id)||['quick-work','quick-ai'].includes(id)))return false;
+        }
+        commit(devices.map(d=>d===device?{...d,mac:{...d.mac,...patch}}:d));
+        return true;
+    }
+    const shareFile=path.join(dir,'mac-share.json');
+    function restoreSharing(catalog){
+        const ids=read(shareFile,null);
+        if(ids!==null)catalog.allow(Array.isArray(ids)?ids:[]);
+    }
+    function share(ids,catalog){
+        if(!catalog?.validSelection(ids))return false;
+        save(shareFile,ids);catalog.allow(ids);
+        return true;
+    }
     function revoke(id){commit(devices.filter(d=>d.id!==id))}
     function list(){return devices.filter(d=>d.until>Date.now()).map(({id,kind,mode,theme,until})=>({id,kind,mode,theme,until}))}
-    return {add,find,setLayout,setFavorites,setBoard,revoke,list};
+    return {add,find,setLayout,setFavorites,setBoard,setMac,restoreSharing,share,revoke,list};
 }
 
 // Per-address TLS identity. Do not modify the system trust store or install a CA.

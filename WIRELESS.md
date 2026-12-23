@@ -1,4 +1,4 @@
-# MyDesk 0.4.1 무선 시작 안내
+# MyDesk 0.4.2 무선 시작 안내
 
 컴퓨터와 휴대폰 또는 태블릿을 같은 개인 Wi-Fi에 연결합니다. 무선 모드는 컴퓨터에서 제공하는 터치용 웹 화면입니다. 화면 확장 드라이버와 USB 케이블은 필요하지 않습니다. Windows의 기존 USB 자동 확장과 기기별 설정은 그대로 사용할 수 있습니다.
 
@@ -8,9 +8,9 @@
 
 | 컴퓨터 | 빌드 시 생성되는 패키지 | 무선 관리 화면 열기 |
 | --- | --- | --- |
-| Windows x64 | `MyDesk-0.4.1-win-x64.zip` | `MyDesk Wireless.cmd` 또는 알림 영역의 **무선 연결 관리…** |
-| Apple Silicon Mac | `MyDesk-0.4.1-mac-arm64.zip` | `MyDesk Wireless.command` |
-| Intel Mac | `MyDesk-0.4.1-mac-x64.zip` | `MyDesk Wireless.command` |
+| Windows x64 | `MyDesk-0.4.2-win-x64.zip` | `MyDesk Wireless.cmd` 또는 알림 영역의 **무선 연결 관리…** |
+| Apple Silicon Mac | `MyDesk-0.4.2-mac-arm64.zip` | `MyDesk Wireless.command` |
+| Intel Mac | `MyDesk-0.4.2-mac-x64.zip` | `MyDesk Wireless.command` |
 
 0.4.0은 Windows x64 패키지와 Apple Silicon Mac의 로컬 빌드로 실기기 검증을 진행했습니다. 세 플랫폼의 빌드와 무선 자동 테스트는 GitHub Actions에서도 확인했습니다. Mac용 패키지는 서명·공증 전 시험판이며 Intel Mac의 모바일 실기기 검증은 확인 전입니다. Mac에서 실행하는 동안에는 터미널을 유지합니다. 기기에서 실행이 차단되면 보안 설정을 낮추지 말고 중지하세요.
 
@@ -40,6 +40,8 @@
 **등록 해제 후 새 QR로 다시 등록하면 새 프로필로 시작합니다.** 0.4.0에는 이전 무선 프로필을 백업하거나 새 등록으로 가져오는 기능이 없습니다.
 
 ## 3. 내 화면 맞추기
+
+맥북 관리 화면에 **Mac 맞춤판**이 표시되면 먼저 [Mac 홈 설정](MACBOOK.md#mac-맞춤판에서-홈-설정하기)을 참고하세요. 아래 A·B·C 화면은 상단 **MacBook → 기존 화면 · A/B/C 프로필**에서 엽니다.
 
 - **A 기본형**은 컴퓨터 상태와 앱, **B 버튼 중심**은 실행 버튼, **C 모니터링**은 CPU·RAM 추이와 AI 잔여량에 공간을 더 씁니다. 전체 앱은 왼쪽 위 MyDesk 또는 오른쪽 아래 격자 버튼에서 엽니다.
 - 상단의 해·달 버튼으로 테마를 바꿉니다. 오른쪽 위 조절기에서 **글자 크기**와 **글꼴** 드롭다운을 엽니다. 90%, 100%, 110%, 120%와 기본, 고딕, 명조, 고정폭 중 선택합니다. 실제 서체는 기기에 설치된 글꼴에 따라 달라집니다.
@@ -74,8 +76,8 @@ Windows 알림 영역의 **MyDesk → 내 버튼 관리**에서 프로그램·�
 
 | 기능 | Windows 무선 | Mac 무선 |
 | --- | --- | --- |
-| 화면 편집 | 등록별 A·B·C 프로필 | 같은 편집기 사용, 실기기 확인 전 |
-| 내 버튼 관리 | PC에서 등록하고 공유를 허용한 버튼 | 미지원 |
+| 화면 편집 | 등록별 A·B·C 프로필 | 기존 프로필과 맞춤판의 기기별 Mac 홈 |
+| 내 버튼 관리 | PC에서 등록하고 공유를 허용한 버튼 | 맞춤판에서 지원하는 앱·폴더·사이트의 공유 선택 |
 | 앱 열기 | 지정한 Windows 앱 | 지정한 Mac 앱 |
 | 상태 | CPU·RAM, 일부 앱의 실행 표시 | CPU·RAM, 일부 앱의 실행 표시 |
 | 오디오 | 음량, 음소거, 재생·이전·다음 | 음량, 음소거 |
@@ -85,6 +87,12 @@ Windows 알림 영역의 **MyDesk → 내 버튼 관리**에서 프로그램·�
 무선으로 컴퓨터의 화면, 창 제목, 대화 본문은 전송하지 않습니다. 작업창 미리보기와 세부 진행 상황은 Windows USB 버전에서 사용하세요. 앱이 설치되지 않았거나 권한이 없으면 열기에 실패할 수 있습니다.
 
 ## 실기기 검증 결과
+
+### 0.4.2 · Mac 홈
+
+- Apple Silicon Mac에서 이음 오피스, Orbit, SPECTRA를 실제로 열고 실행 표시와 CPU·메모리·음량 조회를 확인했습니다.
+- Chrome의 iPhone·iPad 화면 에뮬레이션과 macOS WebKit에서 기기별 즐겨찾기 저장과 상태 표시를 확인했습니다. 임시 등록을 사용했으며, 브라우저 선택과 공유 해제는 별도 로컬 서버에서 검사했습니다.
+- 실제 iPhone·iPad의 터치 조작과 Intel Mac의 실기기 연결은 추가 확인이 필요합니다.
 
 ### 0.4.0 · Windows PC와 무선 연결
 
@@ -162,7 +170,7 @@ open 'obj/MyDesk-mac-arm64/MyDesk Wireless.command'
 
 GitHub Actions의 **Build and release MyDesk** 워크플로는 Windows x64, Apple Silicon Mac, Intel Mac용 ZIP과 SHA-256 파일을 만듭니다. 각 플랫폼에서 압축 파일 및 무선 테스트를 확인하고 Windows에서는 실행 파일의 무선 브리지도 실행합니다.
 
-1. 새 버전을 준비할 때 `wireless/package.json`과 `wireless/package-lock.json`의 버전을 같게 갱신합니다. 앱에 표시되는 버전과 Windows 어셈블리·매니페스트 버전도 갱신하고 변경을 main에 반영합니다.
+1. 새 버전을 준비할 때 `wireless/package.json`과 `wireless/package-lock.json`의 버전을 같게 갱신합니다. 앱에 표시되는 버전과 Windows 어셈블리·매니페스트 버전도 갱신하고 변경을 main에 반영합니다. README의 `## <버전>에서 달라진 점` 아래에 적은 내용은 해당 릴리스 설명에 포함됩니다.
 2. 해당 버전의 태그를 만들고 GitHub에 올립니다. 예를 들어 0.5.0으로 업데이트한 커밋에서 실행합니다.
 
    ```sh

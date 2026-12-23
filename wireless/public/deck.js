@@ -1,7 +1,8 @@
 'use strict';
 const el=id=>document.getElementById(id);
 const inviteKey=location.hash.slice(1);
-history.replaceState(null,'','/');
+const classic=location.pathname==='/deck.html';
+history.replaceState(null,'',classic?'/deck.html':'/');
 const names={
     codex:['Codex','codex'],antigravity:['Antigravity','antigravity'],claude:['Claude','claude'],
     chatgpt:['ChatGPT','chat'],obsidian:['Obsidian','diamond'],browser:['브라우저','globe'],
@@ -188,6 +189,11 @@ new ResizeObserver(layout).observe(el('keys'));
 window.addEventListener('resize',layout);
 function boot(){
     el('pairing').hidden=true;el('app').hidden=false;
+    if(state.mac){
+        el('library').querySelector('span').textContent='Mac 홈';
+        el('library').setAttribute('aria-label','Mac 홈으로 돌아가기');
+        el('library').onclick=()=>location.assign('/');
+    }
     el('transport').hidden=!state.controls.includes('play');
     el('transport').innerHTML=[['prev','이전 곡'],['play','재생 또는 일시 정지'],['next','다음 곡']].map(([id,label])=>
         '<button data-id="'+id+'" aria-label="'+label+'">'+icon(id)+'</button>').join('');
@@ -236,6 +242,7 @@ async function poll(){
     const before=saveVersion,boardBefore=boardVersion;
     try{
         const data=await api('state');
+        if(data.mac&&!classic){location.replace('/');return}
         if(!connected)el('toast').hidden=true;
         const reordered=JSON.stringify(data.favorites)!==JSON.stringify(state?.favorites);
         if(boardBefore!==boardVersion&&state)data.boards=state.boards;
@@ -269,7 +276,7 @@ function show(id,refresh=false){
         title='전체 앱';body=edit+'<div class="library">'+Object.keys(names).map(keyHTML).join('')+'</div>';
     }else if(id==='settings'){
         title='무선 연결';
-        body=edit+row('컴퓨터',state.platform)+row('기기',kindName(state.kind))+row('자동 저장',mode+'형 · '+(theme==='dark'?'다크':'라이트'))+MyDeskText.picker()+
+        body=(state.mac?'<button class="editFavorites" id="macHome">Mac 홈으로 돌아가기</button>':'')+edit+row('컴퓨터',state.platform)+row('기기',kindName(state.kind))+row('자동 저장',mode+'형 · '+(theme==='dark'?'다크':'라이트'))+MyDeskText.picker()+
             '<p>화면을 돌리면 표시 영역에 맞춰 버튼이 재배치됩니다. 브라우저에서 홈 화면에 추가할 수 있습니다.</p><button class="cta" id="leave">이 기기 등록 해제</button>';
     }else if(id==='audio'){
         title='컴퓨터 음량';
@@ -325,7 +332,8 @@ document.addEventListener('click',async event=>{
     if(btn.hasAttribute('data-edit-screen')){
         if(!connected)return notify('다시 연결한 뒤 편집하세요.');
         el('detail').close();MyDeskBoards.open(boardOptions());
-    }else if(btn.hasAttribute('data-edit-favorites'))editFavorites();
+    }else if(btn.id==='macHome')location.assign('/');
+    else if(btn.hasAttribute('data-edit-favorites'))editFavorites();
     else if(btn.dataset.mode)change(btn.dataset.mode,theme);
     else if(btn.dataset.info)show(btn.dataset.info);
     else if(btn.dataset.id){el('detail').close();action(btn.dataset.id)}

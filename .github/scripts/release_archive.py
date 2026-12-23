@@ -10,6 +10,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 MAC_EXECUTABLES = {"MyDesk Wireless.command", "wireless/runtime/node"}
+MAC_HOME = {"wireless/mac-apps.cjs", "wireless/public/mac.html",
+            "wireless/public/mac.css", "wireless/public/mac.js"}
 
 
 def require(condition, message):
@@ -63,7 +65,9 @@ def verify(stage, archive, platform):
                 "wireless/server.cjs", "wireless/quota.cjs", "wireless/runtime/LICENSE"}
     required |= ({"MyDesk.exe", "MyDesk Wireless.cmd", "wireless/runtime/node.exe",
                   "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
-                  "WebView2Loader.dll"} if platform == "win-x64" else MAC_EXECUTABLES)
+                  "WebView2Loader.dll"} if platform == "win-x64" else MAC_EXECUTABLES | MAC_HOME)
+    if platform == "win-x64":
+        require(not MAC_HOME.intersection(files), "Mac home files found in the Windows package")
     require(required <= set(files), "Missing required release files")
     with ZipFile(archive) as bundle:
         items = bundle.infolist()

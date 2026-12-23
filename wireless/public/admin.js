@@ -1,16 +1,42 @@
 'use strict';
 const el=id=>document.getElementById(id);
+const version=el('version').textContent;
 const key=location.hash.slice(1)||sessionStorage.getItem('manager');
 history.replaceState(null,'','/');
 if(key)sessionStorage.setItem('manager',key);
 let lastQR='',lastList='',lastIPs='',ending=false,seq=0,confirming=false;
+let macList=[],macDirty=false;
+function updateMacChoices(options){
+    if(!Array.isArray(options)||macDirty||macList.length&&JSON.stringify(options)===JSON.stringify(macList))return;
+    macList=options;
+    el('macPanel').hidden=false;
+    el('version').textContent=version+' · Mac 맞춤판';
+    el('sharingNote').textContent='등록한 기기에서 허용한 앱과 바로가기를 열고, 음량을 조절하며 CPU와 메모리를 확인할 수 있습니다.';
+    el('macCount').textContent='('+options.filter(o=>o.enabled).length+' / '+options.length+')';
+    el('macChoices').replaceChildren(...options.map(({id,label,enabled})=>{
+        const line=document.createElement('label'),box=document.createElement('input');
+        box.type='checkbox';box.value=id;box.checked=enabled;
+        line.append(box,document.createTextNode(label));return line;
+    }));
+    el('applyMac').disabled=el('cancelMac').disabled=true;
+}
+el('macChoices').onchange=()=>{
+    macDirty=true;el('applyMac').disabled=el('cancelMac').disabled=false;
+    el('macMessage').textContent='저장하면 모든 등록 기기에 반영됩니다.';
+};
+el('cancelMac').onclick=()=>{
+    const saved=macList;macList=[];macDirty=false;
+    updateMacChoices(saved);el('macMessage').textContent='';
+};
+el('applyMac').onclick=()=>call('share',{ids:[...el('macChoices').querySelectorAll('input:checked')].map(b=>b.value)});
 function label(kind){return {iphone:'iPhone',ipad:'iPad',phone:'휴대폰',tablet:'태블릿'}[kind]}
 function render(s){
     if(s.exiting){
-        ending=true;el('online').hidden=el('setup').hidden=true;el('sub').textContent='무선 도구를 종료했습니다. 이 창을 닫아 주세요.';
+        ending=true;el('online').hidden=el('setup').hidden=el('macPanel').hidden=true;el('sub').textContent='무선 도구를 종료했습니다. 이 창을 닫아 주세요.';
         el('flag').textContent='종료';el('flag').className='';el('exit').disabled=true;sessionStorage.removeItem('manager');return;
     }
     const on=!!s.url;
+    updateMacChoices(s.macApps);
     el('sub').textContent=s.platform+'  ·  '+(on?'같은 네트워크의 등록된 기기만 연결할 수 있습니다.':'이 컴퓨터에서만 관리 화면이 열려 있습니다.');
     el('online').hidden=!on;el('setup').hidden=on;
     el('flag').textContent=on?'연결 대기 중':'무선 꺼짐';el('flag').className=on?'live':'';
@@ -59,7 +85,10 @@ async function call(op,b={}){
         const res=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-MyDesk':'1',Authorization:'Bearer '+key},body:JSON.stringify(b)});
         if(!res.ok)throw Error(op==='approve'?'코드 또는 등록 시간을 확인하세요.':'연결할 수 없습니다. 앱을 다시 열거나 네트워크와 포트를 확인하세요.');
         const s=await res.json();
-        if(n===seq){render(s);if(op!=='status')el('alert').textContent=''}
+        if(n===seq){
+            if(op==='share'){macDirty=false;macList=[];el('macMessage').textContent='선택한 항목을 저장했습니다.'}
+            render(s);if(op!=='status')el('alert').textContent='';
+        }
     }catch(e){if(n===seq)el('alert').textContent=e.message}
     finally{if(op!=='status')acting=false}
 }

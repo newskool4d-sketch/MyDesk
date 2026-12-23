@@ -42,6 +42,8 @@ put('wireless/runtime/LICENSE',path.join(runtime,version,'LICENSE'));
 if(win){
     put('MyDesk Wireless.cmd',null,'@echo off\r\nstart "" "%~dp0MyDesk.exe" --wireless\r\n');
 }else{
+    for(const name of ['wireless/mac-apps.cjs','wireless/public/mac.html','wireless/public/mac.css','wireless/public/mac.js'])
+        put(name,path.join(root,name));
     put('README.md',path.join(root,'README.md'));
     put('MACBOOK.md',path.join(root,'MACBOOK.md'));
     put('THIRD-PARTY.md',path.join(root,'THIRD-PARTY.md'));

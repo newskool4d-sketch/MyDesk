@@ -12,6 +12,21 @@ PLATFORMS = ("win-x64", "mac-arm64", "mac-x64")
 MARKER = "<!-- mydesk-automatic-release -->"
 
 
+def release_highlights(version, readme):
+    """Include only the changelog section for this tag, if present."""
+    heading = f"## {version}에서 달라진 점"
+    lines = readme.splitlines()
+    if heading not in lines:
+        return ""
+    section = []
+    for line in lines[lines.index(heading) + 1:]:
+        if line.startswith(("# ", "## ")):
+            break
+        section.append(line)
+    body = "\n".join(section).strip()
+    return f"{heading}\n\n{body}\n\n" if body else ""
+
+
 def digest(path):
     result = hashlib.sha256()
     with path.open("rb") as stream:
@@ -88,11 +103,13 @@ def publish(repo, version, commit, files):
     require(tagged_commit == commit, "Release tag no longer points to the built commit")
     release = release_view(repo, tag, check=False)
     if release is None:
+        readme = Path(__file__).resolve().parents[2] / "README.md"
+        changes = release_highlights(version, readme.read_text(encoding="utf-8"))
         notes = f""" {MARKER}
 
 Windows x64, Apple Silicon Mac 및 Intel Mac용 MyDesk {version}입니다.
 
-운영체제에 맞는 ZIP을 내려받아 모두 압축을 푼 뒤 Windows에서는
+{changes}운영체제에 맞는 ZIP을 내려받아 모두 압축을 푼 뒤 Windows에서는
 `MyDesk.exe` 또는 `MyDesk Wireless.cmd`, Mac에서는 `MyDesk Wireless.command`를 실행합니다.
 Windows는 .NET Framework 4.8 및 WebView2 런타임이 필요합니다.
 

@@ -11,7 +11,7 @@ function temp(t){
     fs.mkdirSync(folder,{recursive:true});
     const dir=fs.mkdtempSync(path.join(folder,'lan-test-'));
     t.after(()=>{for(const name of fs.readdirSync(dir)){
-        if(/^(devices\.json|tls-127\.0\.0\.1\.json)$/.test(name))fs.unlinkSync(path.join(dir,name));
+        if(/^(devices\.json|mac-share\.json|tls-127\.0\.0\.1\.json)$/.test(name))fs.unlinkSync(path.join(dir,name));
     }fs.rmdirSync(dir)});
     return dir;
 }
@@ -77,6 +77,70 @@ test('macOS adapter only passes known application names and bounded audio values
     await host.perform('volume',27);
     assert.deepEqual(calls[1],['/usr/bin/osascript',['-e','set volume output volume 27']]);
 });
+// The Windows release intentionally omits Mac-only modules and assets.
+if(process.platform!=='win32'){
+    const {createMacCatalog}=require('../wireless/mac-apps.cjs');
+    test('Mac home resolves local bundles, browser and folder IDs without accepting paths or arguments',async()=>{
+        const calls=[];
+        let installed=true;
+        const catalog=createMacCatalog({home:'/sample',exists:file=>!file.includes('Codex.app')&&(installed||!file.includes('Orbit.app'))});
+        const run=async(exe,args)=>{
+            if(exe==='/bin/ps')return '/Applications/SPECTRA.app/Contents/MacOS/spectra-native\n/Applications/Orbit.app/Contents/MacOS/Orbit\nIeumOffice\nunknown';
+            if(exe==='/usr/bin/osascript')return '41,false';
+            calls.push([exe,args]);return '';
+        };
+        const host=macHost(run,catalog),adapter=createAdapter('darwin',host);
+        assert(!catalog.permits('codex'));
+        for(const id of ['ieum','orbit','spectra'])assert(await host.perform(id));
+        assert(await host.perform('quick-drive',undefined,'browser'));
+        assert(await host.perform('quick-calendar',undefined,'aside'));
+        assert(await host.perform('quick-docs'));
+        assert.deepEqual(calls.map(([,args])=>args),[
+            ['/Applications/IeumOffice.app'],['/Applications/Orbit.app'],['/Applications/SPECTRA.app'],
+            ['-a','/Applications/Safari.app','https://drive.google.com/'],
+            ['-a','/Applications/Aside.app','https://calendar.google.com/'],['/sample/Documents']
+        ]);
+        assert(calls.every(([exe])=>exe==='/usr/bin/open'));
+        for(const key of ['__proto__','/Applications/Orbit.app','constructor','quick-work','not-installed'])assert(!adapter.accepts(key));
+        assert(!await host.perform('ieum','argument'));assert(!await host.perform('quick-drive',undefined,'other'));
+        assert.deepEqual((await adapter.snapshot(false)).stats.running,['ieum','orbit','spectra']);
+        assert(!JSON.stringify(catalog.options()).includes('/'));
+        installed=false;
+        assert(!await host.perform('orbit'));
+        catalog.allow(['spectra','quick-drive']);
+        assert(!await host.perform('ieum'));
+        assert(!catalog.icon('drive'));assert(!catalog.icon('orbit'));
+        assert(!await host.perform('quick-drive',undefined,'browser'));
+        assert.deepEqual((await adapter.snapshot(false)).stats.running,['spectra']);
+        assert.equal(calls.length,6);
+        assert(!createAdapter('win32',host).accepts('spectra'));
+    });
+    test('Mac settings persist per device independently of classic boards and local sharing choices',t=>{
+        const dir=temp(t),store=createStore(dir),a=secret(),b=secret();
+        const catalog=createMacCatalog({exists:()=>true}),ids=catalog.ids();
+        store.add('iphone',a);store.add('ipad',b);
+        assert(store.setLayout(store.find(a),'B','light',110,'mono'));
+        assert(store.setFavorites(store.find(a),['note'],id=>id==='note'));
+        for(const bad of [{},{favorites:ids.slice(0,13)},{favorites:['orbit','orbit']},{favorites:['bad']},{theme:'blue'},
+            {browser:'ieum'},{calendarBrowser:'missing'},{tab:3},{path:'/sample'},{url:'https://example.com/'}])
+            assert(!store.setMac(store.find(a),bad,catalog));
+        const patch={favorites:['ieum','orbit','spectra','quick-drive','quick-ai'],tab:1,theme:'dark',browser:'browser',calendarBrowser:'aside'};
+        assert(store.setMac(store.find(a),patch,catalog));
+        assert(store.setMac(store.find(b),{favorites:ids.slice(0,16)},catalog));
+        assert(!store.share(['orbit','orbit'],catalog));assert(!store.share(['missing'],catalog));
+        assert(store.share(['ieum','spectra'],catalog));
+        const reload=createStore(dir),next=createMacCatalog({exists:()=>true});
+        reload.restoreSharing(next);
+        assert.deepEqual(next.ids(),['ieum','spectra']);
+        assert(!reload.setMac(reload.find(a),{favorites:['orbit']},next));
+        assert(!reload.setMac(reload.find(a),{browser:'chrome'},next));
+        const phone=reload.find(a);
+        assert.deepEqual(phone.mac,patch);assert.deepEqual(phone.favorites,['note']);
+        assert.deepEqual([phone.mode,phone.theme,phone.size,phone.face],['B','light',110,'mono']);
+        assert.deepEqual(reload.find(b).mac,{favorites:ids.slice(0,16)});
+        assert(reload.share([],next));assert.deepEqual(next.ids(),[]);
+    });
+}
 test('macOS reads the newest valid Claude capture without mixing or exporting other fields',async t=>{
     const home=await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(),'mydesk-quota-'));
     t.after(()=>fs.rmSync(home,{recursive:true,force:true}));

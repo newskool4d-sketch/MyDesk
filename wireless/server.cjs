@@ -22,8 +22,8 @@ function serve(server,address,port){
     });
 }
 function terminate(server){if(server){server.close();server.closeAllConnections()}}
-function makeHandler(local,origin,dispatch){
-    const allowed=local?adminFiles:clientFiles;
+function makeHandler(local,origin,dispatch,macAccess){
+    const allowed=local?adminFiles:macAccess?[...clientFiles,'mac.html','mac.js','mac.css']:clientFiles;
     const assets=new Map();
     for(const file of allowed){
         const filename=common.includes(file)?path.join(__dirname,'..','ui',file):path.join(__dirname,'public',file);
@@ -39,7 +39,15 @@ function makeHandler(local,origin,dispatch){
             const base=origin();
             if(!base||req.headers.host!==new URL(base).host)bad(403);
             if(req.method==='GET'){
-                const asset=assets.get(req.url==='/'?'/'+allowed[0]:req.url);
+                const mac=macAccess?.(req);
+                if(mac&&/^\/icons\/[a-z]+$/.test(req.url)){
+                    const image=mac.icon(req.url.slice(7));
+                    if(!image)bad(404);
+                    res.writeHead(200,{...noCache,'Content-Type':image.type});
+                    res.end(image.data);return;
+                }
+                if(!mac&&req.url.startsWith('/mac.'))bad(404);
+                const asset=assets.get(req.url==='/'?(mac?'/mac.html':'/'+allowed[0]):req.url);
                 if(!asset)bad(404);
                 res.writeHead(200,{...noCache,'Content-Type':asset.type+';charset=utf-8'});
                 res.end(asset.data);return;
@@ -78,6 +86,8 @@ function invite(address){
 }
 async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=interfaces,onExit=()=>{}}){
     const store=createStore(dir),adminKey=secret(),seen=new Map();
+    const catalog=adapter.catalog;
+    if(catalog)store.restoreSharing(catalog);
     let panel='',lan=null,pair=null,pending=null,busy=false,closed=false,usage=false;
     function expire(){
         if(pair&&pair.expires<=now())pair=null;
@@ -90,7 +100,7 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
     }
     function status(){
         expire();
-        return {platform:adapter.name,addresses:addresses(),url:lan?.url,fingerprint:lan?.fingerprint,usage,
+        return {platform:adapter.name,addresses:addresses(),url:lan?.url,fingerprint:lan?.fingerprint,usage,macApps:catalog?.options(),
             qr:pair?.svg,manual:pair?.manual,expires:pair?.expires,
             pending:pending?{kind:pending.kind,expires:pending.expires}:null,
             devices:store.list().map(d=>({...d,online:(seen.get(d.id)||0)>now()-9000}))};
@@ -124,7 +134,12 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
             const current=store.find(cookie(req));
             if(!current)bad(401);
             return {platform:adapter.name,kind,mode:current.mode,theme:current.theme,size:current.size,face:current.face,
-                favorites:current.favorites||[],boards:current.boards||{},usage,...snapshot};
+                mac:catalog?{available:catalog.ids(),preferences:current.mac||{}}:undefined,
+                favorites:current.favorites||[],boards:current.boards||{},usage,...snapshot,quotas:usage?snapshot.quotas:{}};
+        }
+        if(op==='macprefs'){
+            if(!store.setMac(device,b,catalog))bad(400);
+            return {ok:true};
         }
         if(op==='board'){
             const available=key=>{
@@ -147,8 +162,12 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
             return {ok:true};
         }
         if(op==='action'){
-            if(typeof b.id!=='string'||b.id.length>40||!adapter.accepts(b.id,b.value))bad(400);
-            const ok=await adapter.perform(b.id,b.value);
+            if(Object.keys(b).some(k=>k!=='id'&&k!=='value')||typeof b.id!=='string'||b.id.length>40||!adapter.accepts(b.id,b.value))bad(400);
+            let browser;
+            if(catalog&&b.id==='quick-drive')browser=device.mac?.browser??(catalog.permits('chrome')?'chrome':'system');
+            if(catalog&&b.id==='quick-calendar')browser=device.mac?.calendarBrowser??'system';
+            if(browser&&!catalog.validBrowser(browser))bad(400);
+            const ok=await adapter.perform(b.id,b.value,browser);
             return {ok};
         }
         if(op==='leave'){
@@ -164,13 +183,16 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
         if(busy)bad(409);
         expire();
         switch(op){
+        case 'share':
+            if(!store.share(b.ids,catalog))bad(400);
+            break;
         case 'enable':{
             if(lan||!addresses().includes(b.address))bad(400);
             busy=true;
             try{
                 const {key,cert,fingerprint}=identity(dir,b.address);
                 const server=limitConnections(https.createServer({...options,key,cert,minVersion:'TLSv1.2'},
-                    makeHandler(false,()=>lan?.url,mobile)));
+                    makeHandler(false,()=>lan?.url,mobile,catalog?(req=>store.find(cookie(req))?catalog:null):null)));
                 const bound=await serve(server,b.address,port);
                 // Keep the first dynamically allocated port across stop/start as well.
                 if(port===0)port=bound;
