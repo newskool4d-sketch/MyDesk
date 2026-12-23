@@ -2,7 +2,7 @@
 const http=require('node:http'),https=require('node:https'),path=require('node:path'),fs=require('node:fs');
 const {randomInt}=require('node:crypto');
 const qr=require('qrcode-generator');
-const {createStore,identity,interfaces,secret,deviceKinds,lifetime}=require('./store.cjs');
+const {createStore,identity,interfaces,interfaceName,startupAddress,secret,deviceKinds,lifetime}=require('./store.cjs');
 
 const model=require('../ui/board-model.js');
 const common=['icons.js','typography.js','favorites.js','board-model.js','boards.js','boards.css'];
@@ -84,10 +84,12 @@ function invite(address){
     const code=qr(0,'M');code.addData(link);code.make();
     return {key,manual,expires:now()+120000,svg:code.createSvgTag(5,20)};
 }
-async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=interfaces,onExit=()=>{}}){
+async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=interfaces,network=interfaceName,onExit=()=>{}}){
     const store=createStore(dir),adminKey=secret(),seen=new Map();
     const catalog=adapter.catalog;
     if(catalog)store.restoreSharing(catalog);
+    let startup=catalog?store.getStartup():null;
+    let startupState=startup?.invalid?'invalid':'idle';
     let panel='',lan=null,pair=null,pending=null,busy=false,closed=false,usage=false;
     function expire(){
         if(pair&&pair.expires<=now())pair=null;
@@ -96,11 +98,50 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
     function stop(){
         const old=lan;
         lan=null;pair=null;pending=null;seen.clear();usage=false;
+        startupState='idle';
         terminate(old?.server);
+    }
+    function available(address,adapterName){
+        return addresses().includes(address)&&(!adapterName||network(address)===adapterName);
+    }
+    async function enable(address,automatic=false){
+        const adapterName=automatic?startup.network:null;
+        if(lan||closed||!available(address,adapterName))bad(400);
+        busy=true;
+        let server;
+        try{
+            const {key,cert,fingerprint}=identity(dir,address);
+            server=limitConnections(https.createServer({...options,key,cert,minVersion:'TLSv1.2'},
+                makeHandler(false,()=>lan?.url,mobile,catalog?(req=>store.find(cookie(req))?catalog:null):null)));
+            const bound=await serve(server,address,port);
+            if(port===0)port=bound;
+            if(closed||!available(address,adapterName))bad(409);
+            lan={server,address,adapterName,url:'https://'+address+':'+bound,fingerprint};
+            usage=automatic&&startup.usage;
+            startupState='idle';
+            if(!automatic&&!store.list().length)pair=invite(lan.url);
+        }catch(error){
+            terminate(server);lan=null;usage=false;
+            throw error;
+        }finally{busy=false}
+    }
+    async function onLaunch(){
+        if(!startup?.enabled||closed||busy)return;
+        try{
+            if(lan&&!available(lan.address,lan.adapterName))stop();
+            const address=startupAddress(startup,addresses(),network);
+            if(lan){
+                if(address===lan.address)usage=startup.usage;
+                return;
+            }
+            if(!address){startupState='waiting';return}
+            await enable(address,true);
+        }catch{startupState='failed'} // Keep the loopback manager available after a failed LAN bind.
     }
     function status(){
         expire();
         return {platform:adapter.name,addresses:addresses(),url:lan?.url,fingerprint:lan?.fingerprint,usage,macApps:catalog?.options(),
+            startup:startup?{enabled:startup.enabled,usage:startup.usage,state:startupState}:undefined,
             qr:pair?.svg,manual:pair?.manual,expires:pair?.expires,
             pending:pending?{kind:pending.kind,expires:pending.expires}:null,
             devices:store.list().map(d=>({...d,online:(seen.get(d.id)||0)>now()-9000}))};
@@ -186,22 +227,24 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
         case 'share':
             if(!store.share(b.ids,catalog))bad(400);
             break;
-        case 'enable':{
-            if(lan||!addresses().includes(b.address))bad(400);
-            busy=true;
-            try{
-                const {key,cert,fingerprint}=identity(dir,b.address);
-                const server=limitConnections(https.createServer({...options,key,cert,minVersion:'TLSv1.2'},
-                    makeHandler(false,()=>lan?.url,mobile,catalog?(req=>store.find(cookie(req))?catalog:null):null)));
-                const bound=await serve(server,b.address,port);
-                // Keep the first dynamically allocated port across stop/start as well.
-                if(port===0)port=bound;
-                if(closed){terminate(server);bad(409)}
-                lan={server,address:b.address,url:'https://'+b.address+':'+bound,fingerprint};
-                if(!store.list().length)pair=invite(lan.url);
-            }finally{busy=false}
+        case 'startup':{
+            if(!startup||typeof b.enabled!=='boolean'||typeof b.usage!=='boolean'||(!b.enabled&&b.usage))bad(400);
+            const pref={version:1,enabled:b.enabled,usage:b.usage};
+            if(b.enabled){
+                if(startup.enabled){
+                    pref.network=startup.network;pref.address=startup.address;
+                }else{
+                    const address=lan?.address??b.address;
+                    if(!addresses().includes(address))bad(400);
+                    pref.network=network(address);pref.address=address;
+                }
+            }
+            if(!store.setStartup(pref))bad(400);
+            startup=pref;
+            if(!pref.enabled||startupState==='invalid')startupState='idle';
             break;
         }
+        case 'enable':await enable(b.address);break;
         case 'invite':
             if(!lan||store.list().length>=12)bad(409);
             pending=null;pair=invite(lan.url);break;
@@ -221,9 +264,14 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
     const admin=limitConnections(http.createServer(options,makeHandler(true,()=>panel,control)));
     const bound=await serve(admin,'127.0.0.1',adminPort);
     panel='http://127.0.0.1:'+bound;
-    const networkTimer=setInterval(()=>{if(lan&&!addresses().includes(lan.address))stop();expire()},3000);
+    await onLaunch();
+    const networkTimer=setInterval(()=>{
+        if(lan&&!available(lan.address,lan.adapterName))stop();
+        if(!lan&&startupState==='waiting')void onLaunch();
+        expire();
+    },3000);
     networkTimer.unref();
     function close(){if(closed)return;closed=true;clearInterval(networkTimer);stop();terminate(admin);adapter.close()}
-    return {managerURL:panel+'/#'+adminKey,close};
+    return {managerURL:panel+'/#'+adminKey,onLaunch,close};
 }
 module.exports={createHost};

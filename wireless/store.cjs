@@ -24,6 +24,17 @@ function privateAddress(ip){
 function interfaces(){
     return [...new Set(Object.values(os.networkInterfaces()).flat().filter(i=>i&&!i.internal&&privateAddress(i.address)).map(i=>i.address))];
 }
+function interfaceName(address){
+    const names=Object.entries(os.networkInterfaces()).filter(([,items])=>items?.some(item=>item.address===address));
+    return names.length===1?names[0][0]:null;
+}
+// Only the local manager can opt in. Resolve the preferred adapter against live LAN addresses on every launch.
+function startupAddress(pref,addresses,network=interfaceName){
+    if(!pref?.enabled)return;
+    const matching=addresses.filter(ip=>network(ip)===pref.network);
+    if(matching.includes(pref.address))return pref.address;
+    if(matching.length===1)return matching[0];
+}
 function createStore(dir){
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
     const file=path.join(dir,'devices.json');
@@ -100,9 +111,26 @@ function createStore(dir){
         save(shareFile,ids);catalog.allow(ids);
         return true;
     }
+    const startupFile=path.join(dir,'startup.json');
+    const validStartup=p=>p?.version===1&&typeof p.enabled==='boolean'&&typeof p.usage==='boolean'&&
+        (!p.enabled?!p.usage:typeof p.network==='string'&&p.network.length>0&&p.network.length<=256&&
+         typeof p.address==='string'&&require('node:net').isIPv4(p.address));
+    function getStartup(){
+        const disabled={version:1,enabled:false,usage:false};
+        try{
+            const pref=read(startupFile,disabled);
+            if(validStartup(pref))return pref;
+        }catch{} // Invalid optional settings must not prevent manual access to the local manager.
+        return {...disabled,invalid:true};
+    }
+    function setStartup(pref){
+        if(!validStartup(pref))return false;
+        save(startupFile,pref);
+        return true;
+    }
     function revoke(id){commit(devices.filter(d=>d.id!==id))}
     function list(){return devices.filter(d=>d.until>Date.now()).map(({id,kind,mode,theme,until})=>({id,kind,mode,theme,until}))}
-    return {add,find,setLayout,setFavorites,setBoard,setMac,restoreSharing,share,revoke,list};
+    return {add,find,setLayout,setFavorites,setBoard,setMac,restoreSharing,share,getStartup,setStartup,revoke,list};
 }
 
 // Per-address TLS identity. Do not modify the system trust store or install a CA.
@@ -129,4 +157,4 @@ function identity(dir,address){
     }
     return {cert:pair.cert,key:pair.key,fingerprint:new crypto.X509Certificate(pair.cert).fingerprint256};
 }
-module.exports={createStore,identity,interfaces,privateAddress,secret,digest,deviceKinds,lifetime};
+module.exports={createStore,identity,interfaces,interfaceName,startupAddress,privateAddress,secret,digest,deviceKinds,lifetime};

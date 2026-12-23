@@ -90,7 +90,7 @@ function queryCodex(exe){
                 send({id:2,method:'account/rateLimits/read'});
             }
         });
-        send({id:1,method:'initialize',params:{clientInfo:{name:'mydesk',title:'MyDesk',version:'0.4.2'}}});
+        send({id:1,method:'initialize',params:{clientInfo:{name:'mydesk',title:'MyDesk',version:'0.4.3'}}});
     });
 }
 async function macClaudeQuota(home){

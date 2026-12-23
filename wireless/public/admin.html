@@ -2,7 +2,7 @@
 <html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MyDesk · 무선 연결</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/admin.css">
 <script defer src="/admin.js"></script></head>
-<body><header><img src="/mark.svg" width="34" alt="">MyDesk <small id="version">0.4.2</small>
+<body><header><img src="/mark.svg" width="34" alt="">MyDesk <small id="version">0.4.3</small>
 <button id="exit" class="plain">무선 도구 종료</button></header>
 <main>
 <div class="heading"><div><h1>무선 연결</h1><p id="sub">컴퓨터의 연결 상태를 확인하고 있습니다.</p></div><span id="flag">대기 중</span></div>
@@ -29,6 +29,14 @@
 <section class="foot"><div><strong id="url"></strong><details><summary>인증서 SHA-256 지문</summary><code id="fingerprint"></code>
 <p>처음 연결할 때 주소와 지문이 일치하는지 확인하세요. 확인할 수 없다면 연결하지 마세요.</p></details></div>
 <button id="stop" class="plain">무선 연결 끄기</button></section></div>
+<section id="startupPanel" hidden aria-labelledby="startupTitle">
+<h2 id="startupTitle">MyDesk 실행할 때</h2>
+<div class="startupChoices">
+<label><input type="checkbox" id="autoWireless"> 무선 연결 자동으로 켜기</label>
+<label><input type="checkbox" id="autoUsage"> AI 잔여량과 초기화 시각도 공유</label>
+</div>
+<p class="dim" id="startupNote" role="status"></p>
+</section>
 <section id="macPanel" hidden>
 <h2>Mac 홈 · 내 버튼</h2>
 <p>무선 연결을 켜면 등록된 기기에서 선택한 항목을 이 Mac에 열 수 있습니다. 폴더와 웹사이트도 Mac에서 열립니다. 모바일의 상단 MacBook 메뉴에서 기존 화면으로 돌아갈 수 있습니다.</p>

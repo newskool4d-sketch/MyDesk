@@ -56,7 +56,7 @@ namespace MyDesk
                 using(System.Diagnostics.Process.Start(info)){}
                 return 0;
             }catch(Exception){
-                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.4.2 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
+                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.4.3 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
                 return 1;
             }
         }

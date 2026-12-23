@@ -27,7 +27,11 @@ label{font-size:15px;font-weight:600}label input{width:18px;height:18px;accent-c
 .foot{margin-top:16px;padding:18px 24px}.foot>div{min-width:0}.foot button{flex:none}
 summary{cursor:pointer}code{overflow-wrap:anywhere;word-break:break-all}
 #alert{color:#d45942;min-height:26px;margin:16px 0}
-#macPanel{margin-top:16px}
+#startupPanel,#macPanel{margin-top:16px}
+.startupChoices{display:flex;flex-wrap:wrap;gap:4px 28px;margin-top:10px}
+.startupChoices label{min-height:44px;cursor:pointer}
+.startupChoices label:has(input:disabled){color:var(--sub);cursor:default}
+#startupNote{margin-top:6px}
 #macPanel summary{font-size:16px;color:var(--ink);font-weight:650}
 #macChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px 12px;margin:14px 0}
 #macChoices label{font-size:14px;cursor:pointer;min-height:40px;background:var(--bg);border-radius:10px;padding-inline:8px;gap:7px}

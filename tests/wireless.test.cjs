@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),https=require('node:https');
 const {createHost}=require('../wireless/server.cjs');
-const {privateAddress,identity,createStore,secret}=require('../wireless/store.cjs');
+const {privateAddress,identity,createStore,secret,startupAddress}=require('../wireless/store.cjs');
 const {createAdapter,macHost}=require('../wireless/adapter.cjs');
 const {publicQuota,parseAgy,parseCodex,macQuota}=require('../wireless/quota.cjs');
 const loop='127.0.0.1';
@@ -11,7 +11,7 @@ function temp(t){
     fs.mkdirSync(folder,{recursive:true});
     const dir=fs.mkdtempSync(path.join(folder,'lan-test-'));
     t.after(()=>{for(const name of fs.readdirSync(dir)){
-        if(/^(devices\.json|mac-share\.json|tls-127\.0\.0\.1\.json)$/.test(name))fs.unlinkSync(path.join(dir,name));
+        if(/^(devices\.json|mac-share\.json|startup\.json|tls-127\.0\.0\.1\.json)$/.test(name))fs.unlinkSync(path.join(dir,name));
     }fs.rmdirSync(dir)});
     return dir;
 }
@@ -80,6 +80,99 @@ test('macOS adapter only passes known application names and bounded audio values
 // The Windows release intentionally omits Mac-only modules and assets.
 if(process.platform!=='win32'){
     const {createMacCatalog}=require('../wireless/mac-apps.cjs');
+    test('Startup uses the saved adapter, handles DHCP and declines ambiguous alternatives',()=>{
+        const p={enabled:true,network:'en0',address:'192.168.10.20'};
+        const other='10.0.0.12',next='192.168.10.25',wifi=ip=>ip===other?'utun5':'en0';
+        assert.equal(startupAddress(p,[other,next,p.address],wifi),p.address);
+        assert.equal(startupAddress(p,[other,next],wifi),next);
+        assert.equal(startupAddress(p,[other],wifi),undefined);
+        assert.equal(startupAddress(p,[next,'192.168.10.21'],wifi),undefined);
+        assert.equal(startupAddress({...p,enabled:false},[p.address],wifi),undefined);
+        assert.equal(startupAddress(p,[p.address],()=>null),undefined);
+    });
+    test('Mac launch preferences persist, honor temporary stops, and do not enable pairing or query quotas',async t=>{
+        const dir=temp(t),pref=path.join(dir,'startup.json');
+        let host,online=true,requests=0,networkName='test';
+        const create=()=>createHost({dir,adminPort:0,port:0,addresses:()=>online?[loop]:[],network:()=>networkName,
+            adapter:createAdapter('darwin',{catalog:createMacCatalog({exists:()=>false}),quota(){requests++},close(){}})});
+        async function admin(op,b={},expected=200,auth=true){
+            const u=new URL(host.managerURL);
+            const r=await fetch(u.origin+'/api/'+op,{method:'POST',headers:{Origin:u.origin,Authorization:'Bearer '+(auth?u.hash.slice(1):''),
+                'X-MyDesk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});
+            assert.equal(r.status,expected,op);
+            return r.json();
+        }
+        async function restart(){
+            host?.close();host=await create();return admin('status');
+        }
+        t.after(()=>host?.close());
+        const first=await restart();
+        assert(!first.startup.enabled&&!first.usage&&!first.url);
+        assert(!fs.existsSync(pref));
+        const settings={enabled:true,usage:true,address:loop};
+        await admin('startup',settings,403,false);
+        await admin('startup',{...settings,address:'0.0.0.0'},400);
+        await admin('startup',{...settings,usage:'true'},400);
+        await admin('startup',{...settings,enabled:false},400);
+        const saved=await admin('startup',settings);
+        assert(saved.startup.enabled&&saved.startup.usage&&!saved.url&&!saved.usage);
+        assert.equal(fs.statSync(pref).mode&0o777,0o600);
+        const second=await restart();
+        assert(second.url&&second.usage&&!second.qr&&!second.manual);
+        assert(!JSON.stringify(second.startup).includes(loop));
+        await admin('usage',{enabled:false});
+        assert(!(await admin('status')).usage);
+        await host.onLaunch();
+        assert((await admin('status')).usage);
+        const stopped=await admin('stop');
+        assert(!stopped.url&&!stopped.usage&&stopped.startup.enabled);
+        await host.onLaunch();
+        assert((await admin('status')).usage);
+        await admin('startup',{enabled:true,usage:false});
+        assert((await admin('status')).usage);
+        const wifiOnly=await restart();
+        assert(wifiOnly.url&&!wifiOnly.usage);
+        await admin('startup',settings);
+        online=false;
+        const waiting=await restart();
+        assert(!waiting.url&&!waiting.usage&&waiting.startup.state==='waiting');
+        online=true;
+        await new Promise(resolve=>setTimeout(resolve,3300));
+        const resumed=await admin('status');
+        assert(resumed.url&&resumed.usage);
+        // A different adapter may take over the same IP address after a network change.
+        networkName='other';
+        await host.onLaunch();
+        const moved=await admin('status');
+        assert(!moved.url&&!moved.usage&&moved.startup.state==='waiting');
+        networkName='test';
+        await host.onLaunch();
+        assert((await admin('status')).usage);
+        await admin('startup',{enabled:false,usage:false});
+        assert((await admin('status')).usage);
+        const disabled=await restart();
+        assert(!disabled.url&&!disabled.usage&&!disabled.startup.enabled);
+        fs.writeFileSync(pref,'broken');
+        const invalid=await restart();
+        assert(!invalid.url&&!invalid.usage&&invalid.startup.state==='invalid');
+        assert((await admin('enable',{address:loop})).url);
+        assert.equal(requests,0);
+    });
+    test('A busy LAN port leaves the local manager available and AI sharing off',async t=>{
+        const dir=temp(t);
+        assert(createStore(dir).setStartup({version:1,enabled:true,usage:true,address:loop,network:'test'}));
+        const blocker=require('node:net').createServer();
+        await new Promise((resolve,reject)=>blocker.on('error',reject).listen(0,loop,resolve));
+        t.after(()=>blocker.close());
+        const host=await createHost({dir,port:blocker.address().port,adminPort:0,addresses:()=>[loop],network:()=> 'test',
+            adapter:createAdapter('darwin',{catalog:createMacCatalog({exists:()=>false}),close(){}})});
+        t.after(()=>host.close());
+        const u=new URL(host.managerURL);
+        const r=await fetch(u.origin+'/api/status',{method:'POST',headers:{Origin:u.origin,Authorization:'Bearer '+u.hash.slice(1),
+            'X-MyDesk':'1','Content-Type':'application/json'},body:'{}'});
+        const state=await r.json();
+        assert(state.startup.state==='failed'&&!state.url&&!state.usage);
+    });
     test('Mac home resolves local bundles, browser and folder IDs without accepting paths or arguments',async()=>{
         const calls=[];
         let installed=true;
@@ -195,6 +288,7 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
         assert.equal(response.status,status,op);return response.json();
     }
     await admin('status',{},403,'bad');
+    await admin('startup',{enabled:true,usage:true,address:loop},400);
     await admin('enable',{address:'0.0.0.0'},400);
     const start=await admin('enable',{address:loop});
     assert.match(start.qr,/^<svg/);assert(!JSON.stringify(start).includes('PRIVATE KEY'));

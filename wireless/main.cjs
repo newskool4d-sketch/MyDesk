@@ -24,7 +24,9 @@ async function main(){
             if(err)console.error('기본 브라우저에서 MyDesk를 열 수 없습니다.');
         });
     }
-    fs.watchFile(signal,{interval:900,persistent:false},(a,b)=>{if(a.size>b.size)show()});
+    fs.watchFile(signal,{interval:900,persistent:false},async(a,b)=>{
+        if(a.size>b.size){await host.onLaunch();show()}
+    });
     for(const signalName of ['SIGINT','SIGTERM'])process.on(signalName,()=>{host.close();process.exit(0)});
     show();
 }

@@ -29,14 +29,42 @@ el('cancelMac').onclick=()=>{
     updateMacChoices(saved);el('macMessage').textContent='';
 };
 el('applyMac').onclick=()=>call('share',{ids:[...el('macChoices').querySelectorAll('input:checked')].map(b=>b.value)});
+let lastStartup;
+function updateStartup(s){
+    if(!s?.startup)return;
+    lastStartup={startup:s.startup,url:!!s.url,addresses:s.addresses};
+    const pref=s.startup,available=!!s.url||s.addresses.length>0;
+    el('startupPanel').hidden=false;
+    el('autoWireless').checked=pref.enabled;
+    el('autoWireless').disabled=!pref.enabled&&!available;
+    el('autoUsage').checked=pref.usage;
+    el('autoUsage').disabled=!pref.enabled;
+    const messages={
+        waiting:'저장한 네트워크 어댑터의 사설 주소를 기다리고 있습니다. 다른 어댑터를 쓰려면 자동 연결을 끄고 주소를 선택한 뒤 다시 켜세요.',
+        failed:'자동으로 연결하지 못했습니다. 네트워크 주소와 포트 사용 여부를 확인한 뒤 수동으로 연결하세요.',
+        invalid:'저장된 시작 설정을 읽지 못했습니다. 자동 연결을 다시 설정하세요.'
+    };
+    el('startupNote').textContent=messages[pref.state]||(pref.enabled?
+        '설정이 저장되었습니다. 지금 연결이나 공유를 꺼도 MyDesk를 다시 열면 위 설정이 적용됩니다.':
+        '자동 연결은 선택한 네트워크 어댑터를 사용합니다. 지금 실행 중인 연결과 공유 설정은 바뀌지 않습니다.');
+}
+async function saveStartup(){
+    if(acting){updateStartup(lastStartup);return}
+    const enabled=el('autoWireless').checked;
+    el('autoWireless').disabled=el('autoUsage').disabled=true;
+    await call('startup',{enabled,usage:enabled&&el('autoUsage').checked,address:el('ip').value});
+    updateStartup(lastStartup);
+}
+el('autoWireless').onchange=el('autoUsage').onchange=saveStartup;
 function label(kind){return {iphone:'iPhone',ipad:'iPad',phone:'휴대폰',tablet:'태블릿'}[kind]}
 function render(s){
     if(s.exiting){
-        ending=true;el('online').hidden=el('setup').hidden=el('macPanel').hidden=true;el('sub').textContent='무선 도구를 종료했습니다. 이 창을 닫아 주세요.';
+        ending=true;el('online').hidden=el('setup').hidden=el('macPanel').hidden=el('startupPanel').hidden=true;el('sub').textContent='무선 도구를 종료했습니다. 이 창을 닫아 주세요.';
         el('flag').textContent='종료';el('flag').className='';el('exit').disabled=true;sessionStorage.removeItem('manager');return;
     }
     const on=!!s.url;
     updateMacChoices(s.macApps);
+    updateStartup(s);
     el('sub').textContent=s.platform+'  ·  '+(on?'같은 네트워크의 등록된 기기만 연결할 수 있습니다.':'이 컴퓨터에서만 관리 화면이 열려 있습니다.');
     el('online').hidden=!on;el('setup').hidden=on;
     el('flag').textContent=on?'연결 대기 중':'무선 꺼짐';el('flag').className=on?'live':'';
@@ -83,7 +111,7 @@ async function call(op,b={}){
     const n=++seq;
     try{
         const res=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-MyDesk':'1',Authorization:'Bearer '+key},body:JSON.stringify(b)});
-        if(!res.ok)throw Error(op==='approve'?'코드 또는 등록 시간을 확인하세요.':'연결할 수 없습니다. 앱을 다시 열거나 네트워크와 포트를 확인하세요.');
+        if(!res.ok)throw Error(op==='approve'?'코드 또는 등록 시간을 확인하세요.':op==='startup'?'시작 설정을 저장하지 못했습니다. 네트워크 주소를 확인하세요.':'연결할 수 없습니다. 앱을 다시 열거나 네트워크와 포트를 확인하세요.');
         const s=await res.json();
         if(n===seq){
             if(op==='share'){macDirty=false;macList=[];el('macMessage').textContent='선택한 항목을 저장했습니다.'}
