@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),https=require('node:https');
 const {createHost}=require('../wireless/server.cjs');
-const {privateAddress,identity,createStore,secret}=require('../wireless/store.cjs');
+const {privateAddress,identity,createStore,secret,networkChoices}=require('../wireless/store.cjs');
 const {createAdapter,macHost}=require('../wireless/adapter.cjs');
 const {publicQuota,parseAgy,parseCodex}=require('../wireless/quota.cjs');
 const loop='127.0.0.1';
@@ -18,6 +18,16 @@ function temp(t){
 test('no public, wildcard, malformed, or loopback LAN addresses',()=>{
     for(const ip of [loop,'0.0.0.0','8.8.8.8','172.32.0.1','192.168.2.256','10.1.1.2:22','::1',null])assert.equal(privateAddress(ip),false);
     for(const ip of ['10.4.2.4','192.168.8.24','172.20.10.2'])assert.equal(privateAddress(ip),true);
+});
+test('network picker suggests Wi-Fi before virtual adapters while retaining manual choices',()=>{
+    const choices=networkChoices({
+        'vEthernet (Default Switch)':[ {address:'172.27.0.1'} ],
+        'Ethernet':[ {address:'10.0.0.7'}, {address:'127.0.0.1'}, {address:'8.8.8.8'} ],
+        'Wi-Fi':[ {address:'192.168.0.9'}, {address:'fe80::a'}, {address:'10.1.2.3',internal:true} ],
+        'VPN':[ {address:'10.0.0.7'} ]
+    });
+    assert.deepEqual(choices.map(c=>c.address),['192.168.0.9','10.0.0.7','172.27.0.1']);
+    assert.equal(choices[0].name,'Wi-Fi');
 });
 test('per-registration persistence, unknown clients, revocation, hash-only storage',t=>{
     const dir=temp(t),store=createStore(dir),a=secret(),b=secret(),c=secret();
@@ -93,6 +103,66 @@ test('provider filters, unknown/expired limits, no raw data',()=>{
     assert.deepEqual(publicQuota(ag,t+6000),[]);
     assert.deepEqual(publicQuota({updated:t,weekLeft:10,weekReset:t-1,reason:'secret',source:'test'},t),[]);
 });
+test('expired settings survive pairing and only an explicit same-kind restore copies them',t=>{
+    const dir=temp(t),original=createStore(dir),token=secret(),uid=original.add('iphone',token).id;
+    const file=path.join(dir,'devices.json'),old=JSON.parse(fs.readFileSync(file,'utf8'))[0];
+    const board={active:0,pages:[{name:'작업',cols:3,items:[require('../ui/board-model.js').make('app:calc')]}]};
+    Object.assign(old,{until:Date.now()-1,mode:'B',theme:'light',size:120,face:'mono',favorites:['calc'],boards:{A:board}});
+    fs.writeFileSync(file,JSON.stringify([old]));
+    const store=createStore(dir);
+    assert(!store.find(token));assert.equal(store.list().length,0);
+    assert.equal(store.archives().length,1);assert(!('hash' in store.archives()[0]));
+    assert.equal(store.add('iphone',secret()).boards,undefined);
+    assert.throws(()=>store.add('ipad',secret(),uid),{status:409});
+    const key=secret(),copy=store.add('iphone',key,uid);
+    assert.notEqual(copy.id,uid);assert.notEqual(copy.hash,old.hash);
+    for(const k of ['mode','theme','size','face','favorites','boards'])assert.deepEqual(copy[k],old[k]);
+    const next=createStore(dir);assert(!next.find(token));assert.equal(next.archives().length,1);
+    next.revoke(uid);assert.equal(next.archives().length,0);assert.deepEqual(next.find(key).boards.A,board);
+});
+test('host busy is distinct from a failed command, without replay',async t=>{
+    t.mock.timers.enable({apis:['Date'],now:5000});
+    const calls=[],adapter=createAdapter('win32',{perform:async id=>{calls.push(id);return id==='calc'}});
+    assert.equal(await adapter.perform('calc'),true);
+    t.mock.timers.tick(100);
+    await assert.rejects(adapter.perform('note'),{status:409});
+    t.mock.timers.tick(20);
+    assert.equal(await adapter.perform('note'),false);
+    assert.deepEqual(calls,['calc','note']);
+});
+test('initial view needs no bridge; slow and failed samples coalesce and recover',async t=>{
+    t.mock.timers.enable({apis:['Date'],now:10000});
+    let count=0,release;
+    const adapter=createAdapter('win32',{
+        async sample(){
+            count++;
+            if(count===1)await new Promise(resolve=>{release=resolve});
+            if(count===2)throw Error('cold bridge');
+            return {stats:{running:[],ram:54},sound:{volume:35,muted:false}};
+        },close(){}
+    });
+    const view=await adapter.snapshot(false,true);
+    assert.equal(view.sampling,true);
+    assert.equal(view.stats.ram,null);
+    assert.equal(view.sound,null);
+    assert.deepEqual(view.buttons,[]);
+    assert.equal(count,0);
+    const first=adapter.snapshot(false);
+    await Promise.resolve();
+    t.mock.timers.tick(3000);
+    const other=adapter.snapshot(false);
+    await Promise.resolve();
+    assert.equal(count,1);
+    release();
+    assert.equal((await first).stats.ram,54);
+    assert.equal((await other).sound.volume,35);
+    assert.equal((await adapter.snapshot(false,true)).stats.ram,54);
+    assert.equal(count,1);
+    t.mock.timers.tick(1400);
+    await assert.rejects(adapter.snapshot(false),/cold bridge/);
+    assert.equal((await adapter.snapshot(false)).stats.ram,54);
+    assert.equal(count,3);
+});
 test('HTTPS registration, approval, concurrent devices, layouts, actions and revocation',async t=>{
     const dir=temp(t),calls=[];
     const adapter=createAdapter('win32',{sample:async()=>({stats:{ram:52,running:['codex','private'],other:'secret'},sound:null}),
@@ -110,6 +180,34 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
     const start=await admin('enable',{address:loop});
     assert.match(start.qr,/^<svg/);assert(!JSON.stringify(start).includes('PRIVATE KEY'));
     const ca=identity(dir,loop).cert;
+    function get(file,encoding){
+        return new Promise((resolve,reject)=>{
+            https.get(start.url+'/'+file,{ca,headers:{'Accept-Encoding':encoding}},res=>{
+                const chunks=[];
+                res.on('data',c=>chunks.push(c));
+                res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,data:Buffer.concat(chunks)}));
+                res.on('error',reject);
+            }).on('error',reject);
+        });
+    }
+    assert.equal(start.stage,'waiting');
+    const watching=admin('status',{watch:start.expires,stage:start.stage});
+    const html=await get('','identity');
+    assert.equal(html.status,200);
+    assert.equal((await watching).stage,'page');
+    assert.equal(html.headers['cache-control'],'no-store');
+    assert.match(html.headers['content-security-policy'],/script-src 'self';/);
+    assert(!html.data.includes(start.manual));
+    assert.equal((await get('admin.js','gzip')).status,404);
+    for(const file of ['client.css','client.js']){
+        const regular=await get(file,'br, gzip;q=0');
+        const zipped=await get(file,'deflate, gzip, br');
+        assert.equal(regular.headers['content-encoding'],undefined);
+        assert.equal(zipped.headers['content-encoding'],'gzip');
+        assert.equal(zipped.headers.vary,'Accept-Encoding');
+        assert.deepEqual(require('node:zlib').gunzipSync(zipped.data),regular.data);
+        assert(zipped.data.length<regular.data.length/2);
+    }
     async function post(op,data={},cookie='',status=200,headers={}){
         return new Promise((resolve,reject)=>{
             const req=https.request(start.url+'/api/'+op,{ca,method:'POST',headers:{Origin:start.url,
@@ -123,6 +221,9 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
         });
     }
     await post('state',{},'',401);await post('approve',{},'',401);
+    await post('state',{initial:true,link:true},'',401);
+    assert.equal((await admin('status')).stage,'register');
+    await post('approval',{claim:'nope'},'',410);
     await post('state',{},'',403,{Origin:'https://elsewhere.invalid'});
     await post('state',{},'',403,{Host:'127.0.0.1:1'});
     await post('state',{x:'a'.repeat(3000)},'',413);
@@ -130,13 +231,21 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
     async function pair(invite,kind){
         const b={key:invite.manual,kind};
         const {claim,code}=await post('join',b);
+        await post('approval',{claim:'nope'},'',410);
         await post('join',b,'',403);
         assert((await post('claim',{claim})).waiting);
+        const approval=post('approval',{claim});
         await admin('approve',{code:'000000'},403);
         await admin('approve',{code});
+        const ack=await approval;
+        assert.equal(ack.waiting,false);
+        assert.equal(ack.cookies,undefined);
+        // A lost read-only notification cannot consume the approval.
+        assert.equal((await post('approval',{claim})).waiting,false);
         const result=await post('claim',{claim});
         assert.match(result.cookies[0],/HttpOnly; Secure; SameSite=Strict/);
         await post('claim',{claim},'',410);
+        await post('approval',{claim},'',410);
         return result.cookies[0].split(';')[0];
     }
     const phone=await pair(start,'iphone'),pad=await pair(await admin('invite'),'ipad');
@@ -154,11 +263,24 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
     for(const ids of [['calc','calc'],['__proto__'],['volume'],['unknown'],null,'codex',[12]])
         await post('favorites',{ids},phone,400);
     await Promise.all([post('layout',{mode:'B',theme:'light'},phone),post('layout',{mode:'C',theme:'dark'},pad)]);
+    const initial=await post('state',{initial:true},phone);
+    assert.equal(initial.mode,'B');assert.equal(initial.sampling,true);
+    assert.equal(initial.stats.cpu,null);assert.equal(initial.sound,null);
     const [a,b]=await Promise.all([post('state',{},phone),post('state',{},pad)]);
     assert.equal(a.mode,'B');assert.equal(b.mode,'C');assert.equal(a.theme,'light');assert.equal(b.theme,'dark');
     assert.deepEqual(a.favorites,['claude','calc','obsidian']);assert.deepEqual(b.favorites,[]);
     assert.deepEqual(a.boards,{A:board});assert.deepEqual(b.boards,{});
-    await post('favorites',{ids:[]},phone);assert.deepEqual((await post('state',{},phone)).favorites,[]);
+    assert.deepEqual(a.revisions,{A:1,favorites:1,layout:1});
+    await post('favorites',{ids:[],revision:0},phone,409);
+    await post('layout',{mode:'A',theme:'light',revision:0},phone,409);
+    assert.deepEqual((await post('state',{},phone)).favorites,a.favorites);
+    await post('favorites',{ids:[],revision:a.revisions.favorites},phone);assert.deepEqual((await post('state',{},phone)).favorites,[]);
+    const edited=structuredClone(board);edited.pages[0].name='new title';
+    await post('board',{mode:'A',board:edited,revision:a.revisions.A},phone);
+    await post('board',{mode:'A',board,revision:a.revisions.A},phone,409);
+    await post('board',{mode:'A',board},phone,409);
+    await post('board',{mode:'B',board,revision:0},phone);
+    assert.deepEqual((await post('state',{},phone)).boards.A,edited);
     assert(!JSON.stringify(a).includes('secret'));assert.deepEqual(b.stats.running,['codex']);
     await post('layout',{mode:'X',theme:'dark'},pad,400);
     await post('action',{id:'calc'},'',401);
@@ -170,5 +292,13 @@ test('HTTPS registration, approval, concurrent devices, layouts, actions and rev
     await admin('revoke',{id:settings.devices[0].id});
     await post('state',{},phone,401);assert.equal((await post('state',{},pad)).mode,'C');
     await post('leave',{},pad);await post('state',{},pad,401);
+    const retry=await admin('invite');
+    const cancelled=await post('join',{key:retry.manual,kind:'iphone'});
+    const wait=post('approval',{claim:cancelled.claim},'',410);
+    await admin('cancel');
+    await wait;
+    await admin('approve',{code:cancelled.code},410);
+    await post('claim',{claim:cancelled.claim},'',410);
+    assert.equal((await admin('status')).devices.length,0);
     await admin('stop');assert(!(await admin('status')).url);
 });

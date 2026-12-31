@@ -79,7 +79,9 @@ function macHost(run=exec){
     };
 }
 function windowsHost(exe){
-    const bridge=winPipe(exe,7000);
+    // Don't queue a user's first tap behind a cold process/GPU/audio sample.
+    const bridge=winPipe(exe,7000),commands=winPipe(exe,7000);
+    const tools=winPipe(exe,8000);
     const quotaPipes=Object.fromEntries(providers.map(name=>[name,winPipe(exe,45000)]));
     return {
         async sample(){
@@ -88,9 +90,10 @@ function windowsHost(exe){
             stats.running=Object.keys(apps).filter(k=>(windowsNames[k]||[k]).some(n=>names.has(n)));
             return {stats,sound,buttons};
         },
-        async perform(id,value){return !!(await bridge.send(id+(id==='volume'?' '+value:''))).ok},
+        async perform(id,value){return !!(await commands.send(id+(id==='volume'?' '+value:''))).ok},
+        tools:(op,args)=>tools.send('tools '+JSON.stringify({op,args})),
         quota:id=>quotaPipes[id].send('usage '+id),
-        close(){for(const pipe of [bridge,...Object.values(quotaPipes)])pipe.close()}
+        close(){for(const pipe of [bridge,commands,tools,...Object.values(quotaPipes)])pipe.close()}
     };
 }
 function createAdapter(platform=process.platform,backend){
@@ -104,26 +107,40 @@ function createAdapter(platform=process.platform,backend){
     const accepts=(id,value)=>typeof id==='string'&&(id==='volume'?Number.isInteger(value)&&value>=0&&value<=100:
         (Object.hasOwn(apps,id)||controls.includes(id)||!mac&&localId(id)&&shared.has(id))&&value===undefined);
     const results={},next={},pending=new Set();
-    let sample,expires=0,lastAction=0;
+    let sample,reading,expires=0,lastAction=0;
+    // Share one in-flight read across devices. The cache lifetime starts at completion.
+    function readSample(){
+        if(reading)return reading;
+        if(sample&&expires>Date.now())return sample;
+        const started=lastAction;
+        reading=Promise.resolve().then(()=>host.sample()).then(result=>{
+            if(started===lastAction){sample=result;expires=Date.now()+1300}
+            return result;
+        }).finally(()=>{reading=null});
+        return reading;
+    }
     return {
         name:mac?'macOS':'Windows',accepts,isApp:id=>typeof id==='string'&&Object.hasOwn(apps,id),
+        tools:!mac&&host.tools?((op,args)=>host.tools(op,args)):null,
         async perform(id,value){
-            if(!accepts(id,value)||Date.now()-lastAction<120)return false;
+            if(!accepts(id,value))return false;
+            if(Date.now()-lastAction<120)throw Object.assign(Error('Another action just started'),{status:409});
             lastAction=Date.now();
             try{return await host.perform(id,value)}catch{return false}finally{expires=0}
         },
-        async snapshot(usage){
+        async snapshot(usage,initial=false){
+            // Serve the authorized layout immediately. A normal state request follows this one.
+            if(initial&&(!sample||expires<=Date.now())){
+                return {sampling:true,stats:{cpu:null,ram:null,gpu:null,usedGB:null,totalGB:null,running:[]},
+                    sound:null,quotas:{},controls,buttons:[]};
+            }
             if(usage)for(const id of providers){
                 if(pending.has(id)||next[id]>Date.now())continue;
                 pending.add(id);
                 Promise.resolve().then(()=>host.quota(id)).then(raw=>{results[id]=publicQuota(raw,undefined,id)})
                     .catch(()=>{results[id]=[]}).finally(()=>{pending.delete(id);next[id]=Date.now()+(id==='claude'?120000:60000)});
             }
-            if(!sample||expires<=Date.now()){
-                expires=Date.now()+1300;
-                sample=host.sample();
-            }
-            const {stats,sound,buttons}=await sample;
+            const {stats,sound,buttons}=await readSample();
             const catalog=mac?[]:(buttons||[]).filter(b=>typeof b.id==='string'&&localId(b.id)&&
                 typeof b.label==='string'&&['exe','folder','site','key'].includes(b.kind))
                 .map(({id,kind,label})=>({id,kind,label}));

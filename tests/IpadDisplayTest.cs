@@ -56,12 +56,77 @@ class IpadDisplayTest
         Assert(!IpadDisplay.HasSingleDevice(new string[0],unexpected),"empty enumeration");
     }
 
+    static void CheckAssociation()
+    {
+        const string phone="iphone",screen="DISPLAY5",other="DISPLAY8";
+        var link=new UsbAssociation();
+        link.Observe(phone,screen,false,false);
+        Assert(link.NeedsConfirmation && !link.Allows(phone,screen),"unknown startup ordering");
+        Assert(!link.Confirm(link.Version,phone,screen),"first sample not stable");
+        link.Observe(phone,screen,false,false);
+        int request=link.Version;
+        Assert(!link.Confirm(request,phone,other) && !link.Confirm(request,"ipad",screen),"confirm exact target only");
+        link.Observe(phone,null,false,false);
+        link.Observe(phone,screen,false,false);
+        link.Observe(phone,screen,false,false);
+        Assert(!link.Confirm(request,phone,screen),"reject lost display during prompt");
+        Assert(link.Confirm(link.Version,phone,screen) && link.Allows(phone,screen),"confirmed startup target");
+        link.Observe(phone,null,false,false);
+        Assert(!link.Allows(phone,screen),"no OS rotation during viewer loss");
+        link.Observe(phone,screen,false,false);
+        Assert(link.Allows(phone,screen) && !link.Stable,"reconnect same target");
+        link.Observe(phone,screen,false,false);
+        Assert(link.Stable && !link.Allows("ipad",screen) && !link.Allows(phone,other),"stable exact pair");
+        link.Observe(phone,null,false,false);
+        link.Observe(phone,other,false,false);
+        Assert(link.NeedsConfirmation && !link.Allows(phone,other),"replacement target after viewer restart");
+        link.Observe(null,screen,false,false);
+        link.Observe(phone,screen,false,false);
+        link.Observe(phone,screen,false,false);
+        Assert(link.Stable && link.NeedsConfirmation && !link.Allows(phone,screen),"viewer before unrelated cable");
+        link.Observe(null,null,false,false);
+        link.Observe(phone,screen,false,false);
+        Assert(link.Allows(phone,screen),"both arrive within one tick after clean baseline");
+        link.Observe("ipad",screen,false,false);
+        Assert(!link.Allows("ipad",screen),"changed device on existing display");
+        link.Reset();
+        link.Observe(phone,null,false,false);
+        link.Observe(phone,screen,false,false);
+        Assert(link.Allows(phone,screen),"cable before viewer");
+        link.Observe(phone,null,true,false);
+        link.Observe(phone,screen,false,false);
+        Assert(!link.Allows(phone,screen),"ambiguity must not silently recover");
+        link.Observe(null,null,false,true);
+        link.Observe(phone,null,false,true);
+        Assert(!link.MayExtend,"clone before USB cable");
+        link.Observe(null,null,false,false);
+        link.Observe(phone,null,false,true);
+        Assert(link.MayExtend,"new clone after clean baseline");
+        link.Observe(phone,screen,false,false);
+        Assert(link.Allows(phone,screen),"new extension after clone");
+        link.Reset();
+        Assert(!link.Allows(phone,screen),"scan failure revokes previous approval");
+        link.Observe(phone,null,false,false,true);
+        link.Observe(phone,screen,false,false,true);
+        link.Observe(phone,screen,false,false,true);
+        Assert(link.Stable && link.NeedsConfirmation && !link.Allows(phone,screen),"driver status unavailable: require explicit target");
+        Assert(link.Confirm(link.Version,phone,screen),"manual selection still works");
+        link.Observe(phone,screen,false,false,true);
+        Assert(link.Allows(phone,screen),"retain manual selection for this connection");
+        link.Observe(phone,null,false,false,true);
+        link.Observe(phone,screen,false,false,true);
+        Assert(!link.Allows(phone,screen) && link.NeedsConfirmation,"confirm again after manual connection loss");
+        link.Observe(phone,screen,false,false,false);
+        Assert(!link.Stable && !link.Confirm(link.Version,phone,screen),"reject changing driver state");
+    }
+
     static int Main(string[] args)
     {
         const string ipad=@"\\.\DISPLAY5", other=@"\\.\DISPLAY2";
         var single=new[]{ipad};
         var both=new[]{other,ipad};
         CheckUsb();
+        CheckAssociation();
         Assert(IpadDisplay.IsIpad(@"USB\VID_05AC&PID_12AB&MI_00\TEST"),"USB match");
         Assert(!IpadDisplay.IsIpad(@"USB\VID_05AC&PID_12A8&MI_00\TEST"),"not the configured iPad");
         Assert(!IpadDisplay.IsIpad(@"USB\VID_05AC&PID_12AB&MI_01\TEST"),"other interface");

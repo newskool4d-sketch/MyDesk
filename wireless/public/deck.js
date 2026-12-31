@@ -1,6 +1,7 @@
 'use strict';
 const el=id=>document.getElementById(id);
-const inviteKey=location.hash.slice(1);
+const validLink=/^#(?:[\w-]{12}|[\w-]{43})$/;
+const inviteKey=validLink.test(location.hash)?location.hash.slice(1):'';
 history.replaceState(null,'','/');
 const names={
     codex:['Codex','codex'],antigravity:['Antigravity','antigravity'],claude:['Claude','claude'],
@@ -22,12 +23,13 @@ if(!apple)for(const b of document.querySelectorAll('[data-kind]')){
 }
 let state=null,connected=false,claim=null,polling=false,mode,theme,actionBusy=false,saveCount=0,saveChain=Promise.resolve(),saveVersion=0;
 let layoutKey='',volumeUntil=0,noticeTimer,detail='',joined=false,joining=false;
+let layoutRevision=0,registration=0;
 const samples={cpu:[],ram:[],gpu:[]};
 const percent=n=>Number.isFinite(n)?Math.round(n)+'%':'—';
 const fmt=n=>Number.isFinite(n)?n.toFixed(1):'—';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function api(op,b={}){
-    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),8500);
+    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),op==='state'&&b.initial?3200:8500);
     try{
         const res=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-MyDesk':'1'},
             body:JSON.stringify(b),signal:abort.signal,cache:'no-store'});
@@ -44,6 +46,8 @@ function choose(value){
     document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));
 }
 function showPairing(message){
+    MyDeskTools.close();
+    registration++;
     MyDeskBoards.close();
     MyDeskFavorites.close();
     connected=false;state=null;layoutKey='';joined=false;claim=null;
@@ -60,14 +64,33 @@ document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>choose(b.datas
 el('register').onsubmit=async e=>{
     e.preventDefault();if(joining)return;
     joining=true;el('join').disabled=true;
+    el('hint').textContent='PC에 등록 코드를 요청하고 있습니다.';
     try{
         const result=await api('join',{kind,key:el('key').value.trim()});
         claim=result.claim;el('key').value='';el('register').hidden=true;
         el('code').textContent=result.code;el('code').hidden=false;
         el('hint').textContent='컴퓨터의 무선 연결 관리 화면에 아래 코드를 입력하세요.';
-        for(let n=0;n<100&&claim;n++){
-            await delay(1350);
-            if(!(await api('claim',{claim})).waiting){claim=null;el('code').hidden=true;await poll();return}
+        const until=Date.now()+120000;
+        while(claim&&Date.now()<until){
+            // Only the read-only wait may be retried. Never replay join, claim or a device action.
+            let result;
+            try{result=await api('approval',{claim})}
+            catch(error){
+                if(error.status)throw error;
+                el('hint').textContent='연결을 다시 확인합니다. 같은 Wi-Fi에서 이 화면을 열어 두세요.';
+                await delay(750);continue;
+            }
+            if(result.waiting){el('hint').textContent='PC에 아래 코드를 입력하고 승인하세요.';continue}
+            el('hint').textContent='승인됐습니다. 저장된 화면을 불러오고 있습니다.';
+            el('code').hidden=true;
+            try{await api('claim',{claim})}
+            catch(error){
+                if(error.status)throw error;
+                // The cookie may already have arrived even if the response body did not.
+                el('hint').textContent='PC에서 등록 결과를 다시 확인하고 있습니다.';
+            }
+            claim=null;joining=false;
+            return await poll();
         }
         showPairing('시간이 지났습니다. 새 QR을 만들어 주세요.');
     }catch{el('key').value='';showPairing('등록이 만료됐거나 연결이 끊겼습니다. 새 QR 또는 등록 키로 다시 시도하세요.')}
@@ -83,7 +106,8 @@ function renderChoice(){
     renderBoard();
 }
 function boardOptions(){
-    const selected=mode;
+    // Freeze the version attached to this draft, not the latest poll.
+    const selected=mode,revision=state.revisions?.[selected]??0,opened=registration;
     const entries=MyDeskBoards.catalog(Object.keys(names).map(id=>[id,nameOf(id),names[id][1]]),state.controls,state.buttons);
     return {mode,entries,order:favorites(),board:state.boards?.[mode],notify,
         running:id=>state.stats.running.includes(id),
@@ -95,7 +119,7 @@ function boardOptions(){
             const n=id==='volume'?state.sound?.volume:state.stats[id];
             return [percent(n),id==='volume'&&state.sound?.muted?'음소거':id==='ram'&&Number.isFinite(state.stats.usedGB)?fmt(state.stats.usedGB)+' GB':'',n];
         },
-        run(key){
+        async run(key,wait=false,context){
             const [group,id]=key.split(':');
             if(group==='widget'){
                 if(id==='time')return show('settings');
@@ -104,18 +128,22 @@ function boardOptions(){
             }
             if(group==='local')return action(key);
             if(group==='media'&&['quieter','louder'].includes(id)){
-                const n=state.sound?.volume;
+                const n=context?.volume??state.sound?.volume;
                 if(!Number.isFinite(n)){notify('음량을 확인할 수 없습니다.');return false}
-                return action('volume',Math.max(0,Math.min(100,Math.round(n)+(id==='louder'?5:-5))));
+                const next=Math.max(0,Math.min(100,Math.round(n)+(id==='louder'?5:-5)));
+                const ok=await action('volume',next);
+                if(ok&&context)context.volume=next;
+                return ok;
             }
             return action(id);
         },
         async save(board){
-            if(!connected||selected!==mode)throw Error('offline');
+            if(!connected||opened!==registration)throw Error('offline');
             ++boardVersion;
-            await api('board',{mode:selected,board});
+            const result=await api('board',{mode:selected,board,revision});
             ++boardVersion;
-            if(!state)return;
+            if(!state||opened!==registration)return;
+            state.revisions={...state.revisions,[selected]:result.revision};
             state.boards={...state.boards,[selected]:board};
             renderBoard();notify('화면을 저장했습니다.');
         }
@@ -133,9 +161,15 @@ function change(nextMode,nextTheme){
     if(!connected||!state)return;
     mode=nextMode;theme=nextTheme;renderChoice();
     const value={mode,theme,size:MyDeskText.size,face:MyDeskText.face},version=++saveVersion;
+    const opened=registration;
     saveCount++;
-    saveChain=saveChain.then(()=>api('layout',value)).catch(()=>{
-        if(version===saveVersion)notify('저장하지 못했습니다. 다시 연결해 주세요.');
+    saveChain=saveChain.then(async()=>{
+        if(opened!==registration)return;
+        const result=await api('layout',{...value,revision:layoutRevision});
+        if(opened===registration)layoutRevision=result.revision;
+    }).catch(error=>{
+        if(opened===registration&&version===saveVersion)notify(error.status===409?
+            '다른 창에서 설정을 바꿨습니다. 최신 설정을 불러옵니다.':'저장하지 못했습니다. 다시 연결해 주세요.');
     }).finally(()=>saveCount--);
 }
 function keyHTML(id){
@@ -147,12 +181,16 @@ function favorites(){
 }
 function editFavorites(){
     if(!connected){notify('다시 연결한 뒤 편집하세요.');return}
+    const revision=state.revisions?.favorites??0,opened=registration;
     el('detail').close();
     const catalog=Object.keys(names).map(id=>({id,label:nameOf(id),icon:appIcon(names[id][1])}));
     MyDeskFavorites.open(catalog,state.favorites?.length?favorites():[],Number(el('keys').dataset.slots)||16,async ids=>{
-        if(!connected)throw Error('offline');
-        await api('favorites',{ids});
-        if(!state)return;
+        if(!connected||opened!==registration)throw Error('offline');
+        ++boardVersion;
+        const result=await api('favorites',{ids,revision});
+        ++boardVersion;
+        if(!state||opened!==registration)return;
+        state.revisions={...state.revisions,favorites:result.revision};
         state.favorites=ids;layout();notify('즐겨찾기를 저장했습니다.');
     });
 }
@@ -231,15 +269,17 @@ function draw(){
     if(el('detail').open&&!['library','settings','audio'].includes(detail))show(detail,true);
 }
 async function poll(){
-    if(polling||claim||document.hidden)return;
+    if(polling||joining||claim||document.hidden)return;
     polling=true;
-    const before=saveVersion,boardBefore=boardVersion;
+    const before=saveVersion,boardBefore=boardVersion,opened=registration,layoutBefore=layoutRevision;
     try{
-        const data=await api('state');
+        const data=await api('state',joined?{}:{initial:true,link:!!inviteKey&&el('key').value===inviteKey});
+        if(joining||opened!==registration||boardBefore!==boardVersion||before!==saveVersion||layoutBefore!==layoutRevision)return;
+        if(!saveCount)layoutRevision=data.revisions?.layout??0;
         if(!connected)el('toast').hidden=true;
         const reordered=JSON.stringify(data.favorites)!==JSON.stringify(state?.favorites);
-        if(boardBefore!==boardVersion&&state)data.boards=state.boards;
         const boardChanged=JSON.stringify(data.boards?.[mode])!==JSON.stringify(state?.boards?.[mode])||
+            data.revisions?.[mode]!==state?.revisions?.[mode]||
             JSON.stringify(data.buttons)!==JSON.stringify(state?.buttons);
         state=data;connected=true;el('app').removeAttribute('data-offline');
         if(!joined)boot();
@@ -249,13 +289,18 @@ async function poll(){
             mode=state.mode;theme=state.theme;renderChoice();
         }else if(boardChanged||reordered)renderBoard();
         draw();
+        if(data.sampling)setTimeout(poll,0);
     }catch(e){
+        if(joining||opened!==registration)return;
         if(e.status===401){
             if(joined||el('register').hidden)showPairing('이 컴퓨터에 등록할 기기를 선택하세요.');
+        }else if(e.status===503&&joined){
+            el('volume').disabled=el('mute').disabled=true;
+            notify('PC 상태를 읽지 못했습니다. 잠시 후 다시 확인합니다.');
         }else{
             connected=false;el('app').setAttribute('data-offline','');
             if(joined)notify('연결이 끊겼습니다. 자동으로 다시 연결합니다.',true);
-            else{el('hint').textContent='컴퓨터와 같은 네트워크인지 확인하세요.';el('retry').hidden=false}
+            else{el('hint').textContent='PC 응답이 늦어 다시 연결합니다. 같은 Wi-Fi와 PC의 무선 연결 상태를 확인하세요.';el('retry').hidden=false}
         }
     }finally{polling=false}
 }
@@ -263,7 +308,8 @@ function show(id,refresh=false){
     if(!state)return;
     detail=id;let title,body;
     const row=(a,b,extra='')=>'<div class="details"><div>'+a+'<small>'+extra+'</small></div><strong>'+b+'</strong></div>';
-    const edit='<button class="editFavorites" data-edit-screen>'+mode+'형 화면 편집</button>'+
+    const edit=(state.platform==='Windows'?'<button class="editFavorites" data-desk-tools>업무 도구</button>':'')+
+        '<button class="editFavorites" data-edit-screen>'+mode+'형 화면 편집</button>'+
         '<button class="editFavorites" data-edit-favorites>즐겨찾기 편집</button>';
     if(id==='library'){
         title='전체 앱';body=edit+'<div class="library">'+Object.keys(names).map(keyHTML).join('')+'</div>';
@@ -302,7 +348,10 @@ async function action(id,value){
         if(!ok)notify('작업을 실행하지 못했습니다. 컴퓨터에서 앱이나 오디오 장치를 확인하세요.');
         else if(Object.hasOwn(names,id))notify(nameOf(id)+' 열기 요청 완료');
         return ok;
-    }catch{notify('결과를 확인할 수 없습니다. 컴퓨터를 확인하세요.');return false}
+    }catch(error){
+        notify(error.status===409?'다른 요청을 처리 중입니다. 잠시 후 다시 누르세요.':'결과를 확인할 수 없습니다. 컴퓨터를 확인하세요.');
+        return false;
+    }
     finally{actionBusy=false;volumeUntil=0;poll()}
 }
 el('settings').onclick=()=>show('settings');
@@ -322,17 +371,34 @@ MyDeskText.onChange(()=>{
 });
 document.addEventListener('click',async event=>{
     const btn=event.target.closest('button');if(!btn)return;
-    if(btn.hasAttribute('data-edit-screen')){
+    if(btn.hasAttribute('data-desk-tools')){
+        if(!connected)return notify('다시 연결한 뒤 사용하세요.');
+        el('detail').close();
+        MyDeskTools.open({wireless:true,call:async(op,args={})=>{
+            if(!connected)throw Error('PC 연결을 확인하세요.');
+            const response=await api('tools',{op,args}).catch(()=>{throw Error('결과를 확인하지 못했습니다. PC 상태를 확인하세요.')});
+            if(!response.ok)throw Error(response.error||'PC에서 업무 도구 설정을 확인하세요.');
+            return response.data;
+        }});
+    }else if(btn.hasAttribute('data-edit-screen')){
         if(!connected)return notify('다시 연결한 뒤 편집하세요.');
         el('detail').close();MyDeskBoards.open(boardOptions());
     }else if(btn.hasAttribute('data-edit-favorites'))editFavorites();
     else if(btn.dataset.mode)change(btn.dataset.mode,theme);
     else if(btn.dataset.info)show(btn.dataset.info);
     else if(btn.dataset.id){el('detail').close();action(btn.dataset.id)}
-    else if(btn.id==='leave'&&confirm('이 기기 등록을 해제할까요?')){
+    else if(btn.id==='leave'&&confirm('이 기기 등록을 해제할까요?\n프로필, 즐겨찾기, 화면 설정이 영구 삭제됩니다.')){
         try{await api('leave');showPairing('등록을 해제했습니다.')}catch{notify('등록을 해제하지 못했습니다.')}
     }
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
+window.addEventListener('pageshow',e=>{if(e.persisted)poll()});
+window.addEventListener('hashchange',()=>{
+    // A second scan may reuse this same tab. Start it with the new one-time key.
+    if(!validLink.test(location.hash))return;
+    if(joined||joining)history.replaceState(null,'','/');
+    else location.reload();
+});
 window.addEventListener('online',poll);
+el('hint').textContent='이 기기의 등록 여부를 확인하고 있습니다.';
 poll();setInterval(()=>{if(joined||el('retry').hidden===false)poll()},2000);

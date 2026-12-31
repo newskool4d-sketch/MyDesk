@@ -49,6 +49,25 @@ class DisplayTopologyTest
         Check(!Match(panel,changed),"normal display");
         foreach(string label in new[]{null,"","USB Display","spacedesk","spacedesk Graphics Adapter copy"})
             Check(!DisplayTopology.IsClone(new[]{panel,viewer},p=>label),"unverified driver");
+        var phone=viewer;
+        phone.sourceId=7;
+        phone.sourceIndex=1;
+        phone.rotation=1;
+        var paths=new[]{panel,phone};
+        var data=new byte[128];
+        BitConverter.GetBytes(1).CopyTo(data,64);
+        BitConverter.GetBytes(phone.sourceId).CopyTo(data,68);
+        BitConverter.GetBytes(phone.sourceAdapter).CopyTo(data,72);
+        BitConverter.GetBytes(2436).CopyTo(data,80);
+        BitConverter.GetBytes(1125).CopyTo(data,84);
+        var original=(byte[])data.Clone();
+        Check(!DisplayTopology.RotateSource(paths,data,0,2436,1125),"wrong source");
+        Check(!DisplayTopology.RotateSource(paths,data,1,1125,2436),"stale orientation");
+        Check(!DisplayTopology.RotateSource(new[]{phone,phone},data,1,2436,1125),"clone rejected");
+        Check(DisplayTopology.RotateSource(paths,data,1,2436,1125) && paths[1].rotation==2 &&
+            BitConverter.ToInt32(data,80)==1125 && BitConverter.ToInt32(data,84)==2436,"rotate phone only");
+        Check(DisplayTopology.RotateSource(paths,data,1,1125,2436) && paths[1].Equals(phone) &&
+            paths[0].Equals(panel) && System.Linq.Enumerable.SequenceEqual(data,original),"round trip");
         Console.WriteLine("PASS {0} synthetic display checks",checks);
     }
 }

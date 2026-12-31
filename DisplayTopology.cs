@@ -17,9 +17,11 @@ namespace MyDesk
         {
             [FieldOffset(0)] internal long sourceAdapter;
             [FieldOffset(8)] internal uint sourceId;
+            [FieldOffset(12)] internal uint sourceIndex;
             [FieldOffset(20)] internal long adapter;
             [FieldOffset(28)] internal uint id;
             [FieldOffset(36)] internal uint technology;
+            [FieldOffset(40)] internal uint rotation;
             [FieldOffset(60)] internal int available;
             [FieldOffset(68)] internal uint flags;
         }
@@ -30,6 +32,13 @@ namespace MyDesk
             internal uint type,size;
             internal long adapter;
             internal uint id;
+        }
+
+        [StructLayout(LayoutKind.Sequential,Pack=4,CharSet=CharSet.Unicode)]
+        struct SourceName
+        {
+            internal Header header;
+            [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] internal string name;
         }
 
         [StructLayout(LayoutKind.Sequential,Pack=4,CharSet=CharSet.Unicode)]
@@ -64,6 +73,11 @@ namespace MyDesk
         static extern int DisplayConfigGetDeviceInfo(ref TargetName name);
         [DllImport("user32.dll")]
         static extern int DisplayConfigGetDeviceInfo(ref AdapterName name);
+        [DllImport("user32.dll")]
+        static extern int DisplayConfigGetDeviceInfo(ref SourceName name);
+        [DllImport("user32.dll",EntryPoint="SetDisplayConfig")]
+        static extern int ConfigurePaths(uint pathCount,[In] DisplayPath[] paths,
+            uint modeCount,[In] byte[] modes,uint flags);
         [DllImport("user32.dll")]
         static extern int SetDisplayConfig(uint paths,IntPtr pathData,uint modes,IntPtr modeData,uint flags);
         [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
@@ -130,17 +144,69 @@ namespace MyDesk
             return String.Equals(driverFor(viewer),Driver,StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static bool IsSpacedeskClone()
+        static bool Active(out DisplayPath[] paths,out byte[] modeData)
         {
+            paths=null;
+            modeData=null;
             uint count,modes;
             if(GetDisplayConfigBufferSizes(ActivePaths,out count,out modes)!=0 ||
                 count<2 || count>256 || modes==0 || modes>512) return false;
-            var paths=new DisplayPath[count];
+            paths=new DisplayPath[count];
             // The buffer sizes are upper bounds. Use only the returned path count.
-            var modeData=new byte[modes*64]; // sizeof(DISPLAYCONFIG_MODE_INFO)
+            modeData=new byte[modes*64]; // sizeof(DISPLAYCONFIG_MODE_INFO)
             if(QueryDisplayConfig(ActivePaths,ref count,paths,ref modes,modeData,IntPtr.Zero)!=0 ||
-                count!=2) return false;
-            return IsClone(new[]{paths[0],paths[1]},DriverFor);
+                count<2 || modes==0) return false;
+            Array.Resize(ref paths,(int)count);
+            Array.Resize(ref modeData,(int)modes*64);
+            return true;
+        }
+
+        internal static bool IsSpacedeskClone()
+        {
+            DisplayPath[] paths;
+            byte[] modes;
+            return Active(out paths,out modes) && IsClone(paths,DriverFor);
+        }
+
+        static string Source(DisplayPath path)
+        {
+            var name=new SourceName{header=new Header{type=1,size=(uint)Marshal.SizeOf(typeof(SourceName)),
+                adapter=path.sourceAdapter,id=path.sourceId}};
+            return DisplayConfigGetDeviceInfo(ref name)==0?name.name:null;
+        }
+
+        // Keep all other paths and timings unchanged. Never rotate a cloned source.
+        internal static bool RotateSource(DisplayPath[] paths,byte[] modes,int index,int width,int height)
+        {
+            if(index<0 || index>=paths.Length || width<=0 || height<=0 || width==height)return false;
+            var p=paths[index];
+            if(p.rotation<1 || p.rotation>4 || p.sourceIndex>=modes.Length/64 ||
+                (p.flags&1)==0 || p.available==0)return false;
+            for(int i=0;i<paths.Length;i++)
+                if(i!=index && paths[i].sourceAdapter==p.sourceAdapter && paths[i].sourceId==p.sourceId)return false;
+            int offset=(int)p.sourceIndex*64;
+            if(BitConverter.ToUInt32(modes,offset)!=1 || BitConverter.ToUInt32(modes,offset+4)!=p.sourceId ||
+                BitConverter.ToInt64(modes,offset+8)!=p.sourceAdapter ||
+                BitConverter.ToInt32(modes,offset+16)!=width || BitConverter.ToInt32(modes,offset+20)!=height)return false;
+            BitConverter.GetBytes(height).CopyTo(modes,offset+16);
+            BitConverter.GetBytes(width).CopyTo(modes,offset+20);
+            paths[index].rotation=((p.rotation-1)^1)+1;
+            return true;
+        }
+
+        internal static int RotateDisplay(string name,int width,int height,Func<bool> stillCurrent,bool testOnly)
+        {
+            const uint Supplied=0x20,Validate=0x40;
+            DisplayPath[] paths;
+            byte[] modes;
+            if(String.IsNullOrEmpty(name) || !Active(out paths,out modes))return -1;
+            int index=Array.FindIndex(paths,p=>String.Equals(Source(p),name,StringComparison.OrdinalIgnoreCase));
+            if(!RotateSource(paths,modes,index,width,height))return -2;
+            uint count=(uint)paths.Length,modeCount=(uint)modes.Length/64;
+            int code=ConfigurePaths(count,paths,modeCount,modes,Supplied|Validate);
+            if(testOnly || code!=0)return code;
+            if(!stillCurrent())return -3;
+            return ConfigurePaths(count,paths,modeCount,modes,Supplied|Apply);
         }
 
         // The caller owns USB checks, consent and retries. After a successful

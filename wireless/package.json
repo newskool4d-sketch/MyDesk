@@ -1,11 +1,11 @@
 {
   "name": "mydesk-wireless",
-  "version": "0.4.0",
+  "version": "0.5.4",
   "private": true,
   "engines": { "node": ">=22.15" },
   "scripts": {
     "start": "node main.cjs",
-    "test": "node --test ../tests/wireless.test.cjs"
+    "test": "node --test ../tests/wireless.test.cjs ../tests/tools-wireless.cjs"
   },
   "dependencies": {
     "node-forge": "1.4.5",

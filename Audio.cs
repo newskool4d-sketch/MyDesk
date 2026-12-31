@@ -26,6 +26,14 @@ namespace MyDesk
             return new { volume = (int)Math.Round(level * 100d), muted, micMuted };
         }
 
+        internal static int CurrentVolume()
+        {
+            float level=0;
+            if(!WithEndpoint(false,delegate(IVolume endpoint){endpoint.GetMasterVolumeLevelScalar(out level);}))
+                throw new InvalidOperationException("음량을 읽지 못했습니다.");
+            return (int)Math.Round(level*100d);
+        }
+
         internal static void Apply(string action, int value)
         {
             switch (action)

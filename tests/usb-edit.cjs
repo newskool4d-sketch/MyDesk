@@ -1,0 +1,100 @@
+'use strict';
+// Offline WebView bridge: hold native responses until each assertion has observed the pending UI.
+const {chromium}=require(process.env.MYDESK_PLAYWRIGHT||'playwright');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const source=file=>fs.readFileSync(path.resolve(__dirname,'../ui',file),'utf8');
+const html=source('index.html').replace(/\/\* ([\w.-]+\.(?:css|js)) \*\//g,(_,file)=>source(file));
+(async()=>{
+    const browser=await chromium.launch({headless:true});
+    try{
+        const p=await browser.newPage({hasTouch:true,offline:true,viewport:{width:844,height:390}});
+        const errors=[];
+        p.on('pageerror',e=>errors.push(e.message));
+        p.setDefaultTimeout(3500);
+        await p.evaluate(()=>{
+            window.sent=[];
+            window.chrome=window.chrome||{};
+            Object.defineProperty(window.chrome,'webview',{value:{
+                postMessage(m){sent.push(m)},addEventListener(_,fn){window.receive=data=>fn({data})}
+            }});
+        });
+        await p.setContent(html);
+        const emit=m=>p.evaluate(m=>receive(m),m);
+        const config=(device,revision,mode='A',boards={})=>emit({type:'config',full:true,theme:'dark',
+            paths:{},bindable:[],displays:[],layout:{device,revision,mode,boards}});
+        const last=type=>p.evaluate(type=>sent.filter(e=>e.type===type).at(-1),type);
+        const tap=s=>p.locator(s).tap();
+        const editor=p.locator('.bdEditor[open]'),fav=p.locator('#favorites[open]');
+        const reply=(m,ok)=>emit({type:m.type+'Saved',request:m.request,ok});
+        await config('iphone','1');
+        await tap('.brand');await tap('[data-edit-screen]');
+        await p.locator('#bdName').fill('편집 중');
+        await p.locator('#bdLabel').fill('변경한 버튼');
+        await emit({type:'disconnected'});
+        await config('pc','2');assert.equal(await editor.count(),0);
+        await config('ipad','3');assert.equal(await editor.count(),0);
+        await config('iphone','4','B');assert.equal(await editor.count(),0);
+        await tap('[data-mode=A]');
+        assert.equal(await p.locator('#bdName').inputValue(),'편집 중');
+        assert.equal(await p.locator('#bdLabel').inputValue(),'변경한 버튼');
+        await tap('[data-op=save]');
+        const first=await last('board');assert.equal(first.revision,'4');
+        await reply(first,false);assert.equal(await editor.count(),1);
+        await tap('[data-op=save]');
+        const retry=await last('board');assert.notEqual(retry.request,first.request);
+        assert.equal(first.data,retry.data);await reply(retry,true);
+        await editor.waitFor({state:'detached'});
+        await tap('.brand');await tap('[data-edit-favorites]');
+        await tap('[data-fav=calc] [data-top]');
+        await tap('[data-commit]');
+        const old=await last('favorites');assert.ok(old.request);
+        await config('pc','5');assert.equal(await fav.count(),0);
+        await config('iphone','6');
+        await tap('[data-commit]');
+        const second=await last('favorites');
+        assert.equal(second.id,old.id);assert.equal(second.revision,'6');
+        await reply(old,true);assert.equal(await fav.count(),1);
+        await reply(second,false);assert.equal(await fav.count(),1);
+        await tap('[data-commit]');
+        const final=await last('favorites');assert.notEqual(second.request,final.request);
+        assert.equal(second.id,final.id);await reply(final,true);
+        await fav.waitFor({state:'detached'});
+        const steps=['media:louder','media:louder','media:quieter','media:play','app:calc'];
+        const tile={id:'macro',size:0,color:0,label:'',icon:'',steps};
+        const boards={A:{active:0,pages:[{name:'음량',cols:0,items:[tile]}]}};
+        const run=()=>tap('.bdRoot .bdTile');
+        const actions=()=>p.evaluate(()=>sent.filter(m=>m.step));
+        const step=async n=>{
+            await p.waitForFunction(n=>sent.filter(m=>m.step).length>=n,n);
+            return (await actions())[n-1];
+        };
+        const result=(m,ok,volume)=>emit({type:'stepResult',step:m.step,ok,volume});
+        await config('iphone','7','A',boards);
+        await emit({type:'sample',fields:{},sound:{volume:40}});
+        await run();
+        const one=await step(1);
+        assert.equal(one.value,'45');
+        await p.waitForTimeout(600);assert.equal((await actions()).length,1);
+        await result(one,true,45);
+        const two=await step(2);assert.equal(two.value,'50');await result(two,true,50);
+        const three=await step(3);assert.equal(three.value,'45');await result(three,true,45);
+        const four=await step(4);assert.equal(four.id,'play');await result(four,false);
+        await p.waitForTimeout(650);assert.equal((await actions()).length,4);
+        await run();
+        const five=await step(5);await tap('[data-mode=B]');await result(five,true,45);
+        await tap('[data-mode=A]');await run();
+        const six=await step(6);await emit({type:'disconnected'});await result(six,true,45);
+        await config('iphone','7','A',boards);
+        await p.waitForTimeout(650);assert.equal((await actions()).length,6);
+        await config('iphone','8','B',{B:boards.A});
+        await run();
+        await result(await step(7),true,44);
+        const adjusted=await step(8);assert.equal(adjusted.value,'49');
+        await result(adjusted,true);
+        await p.waitForTimeout(650);assert.equal((await actions()).length,8);
+        await emit({type:'disconnected'});
+        await emit({type:'sample',fields:{},sound:{volume:40}});
+        assert.deepEqual(errors,[]);
+        console.log('USB draft isolation, save/retry, acknowledged media and cancellation passed');
+    }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});

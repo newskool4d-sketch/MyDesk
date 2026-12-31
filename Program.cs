@@ -15,8 +15,8 @@ using Timer = System.Windows.Forms.Timer;
 
 [assembly: AssemblyTitle("MyDesk")]
 [assembly: AssemblyProduct("MyDesk")]
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyFileVersion("0.4.0.0")]
+[assembly: AssemblyVersion("0.5.4.0")]
+[assembly: AssemblyFileVersion("0.5.4.0")]
 
 namespace MyDesk
 {
@@ -53,6 +53,7 @@ namespace MyDesk
         readonly WebView2 web = new WebView2();
         readonly Metrics meters = new Metrics();
         readonly Controls controller = new Controls();
+        readonly DeskTools tools;
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
         readonly Timer poll = new Timer { Interval = 2000 };
         readonly Timer watch = new Timer { Interval = 250 };
@@ -66,6 +67,18 @@ namespace MyDesk
         string usbKind,usbScreen;
         internal event Action AutoDisplayLost;
         internal event Action ManualPlacement;
+        internal event Action UsbRequested;
+        string usbOffer;
+        bool windowsRotation;
+        internal void OfferUsb(Screen target,string kind,bool enabled)
+        {
+            string label=target==null||target.Primary||kind==null?null:
+                (kind=="iphone"?"아이폰":"아이패드")+" · "+target.Bounds.Width+" × "+target.Bounds.Height;
+            if(usbOffer==label&&windowsRotation==enabled)return;
+            usbOffer=label;
+            windowsRotation=enabled;
+            if(ready&&!stopped)Config();
+        }
         void ManualMove(Screen screen,bool expand)
         {
             if(ManualPlacement!=null)ManualPlacement();
@@ -74,7 +87,7 @@ namespace MyDesk
         internal bool OnAutoScreen { get; private set; }
         string profile = "";
         bool ready, sampling, full, detailed, stopped, badConfig;
-        bool audioBusy, dark;
+        bool audioBusy, dark, rotating;
         string stage="startup";
 
         Rectangle restore;
@@ -90,6 +103,7 @@ namespace MyDesk
             home = verify ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "test-output", "native")
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MyDesk");
             home = Path.GetFullPath(home);
+            tools=new DeskTools(home,false);
             Directory.CreateDirectory(home);
             Text = "MyDesk";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -134,6 +148,10 @@ namespace MyDesk
 
         internal void SetUsbTarget(Screen target,string kind)
         {
+            if(usbScreen!=null && (target==null||target.DeviceName!=usbScreen||kind!=usbKind)){
+                tools.Cancel();
+                Send(new {type="disconnected"});
+            }
             usbScreen=target==null?null:target.DeviceName;
             usbKind=target==null?null:kind;
         }
@@ -162,14 +180,82 @@ namespace MyDesk
         internal void RefreshLayout()
         {
             if(stopped || !Visible || WindowState==FormWindowState.Minimized)return;
-            var here=Screen.FromControl(this).DeviceName;
+            var current=Screen.FromControl(this);
+            var here=current.DeviceName;
             if(full && fullScreenName!=here && Screen.AllScreens.Any(s=>s.DeviceName==fullScreenName)) {
                 // Windows can move a borderless window to another monitor without an app command.
                 if(ManualPlacement!=null)ManualPlacement();
                 OnAutoScreen=false;
                 fullScreenName=here;
                 Config();
+            } else if(CanFitPhone(current) && (Bounds!=current.Bounds || web.Bounds!=ClientRectangle)) {
+                // The driver can finish its DPI/size adjustment after the display event.
+                // Only repair fullscreen on this USB screen, never pull back a moved window.
+                RefitPhone(current);
             } else if(SelectLayout())Config();
+        }
+
+        bool CanFitPhone(Screen screen)
+        {
+            return full && !screen.Primary && screen.DeviceName==fullScreenName &&
+                (screen.DeviceName==usbScreen || layouts.Current.ForcePhone);
+        }
+
+        void RefitPhone(Screen screen)
+        {
+            Bounds=screen.Bounds;
+            PerformLayout();
+            Config();
+        }
+
+        string IphoneDirection(Screen screen)
+        {
+            if(screen.Primary || screen.DeviceName!=usbScreen || usbKind!="iphone" ||
+                layouts.Device!="iphone" || (full && fullScreenName!=usbScreen))return null;
+            return PhoneOrientation.Direction(screen.Bounds.Width,screen.Bounds.Height);
+        }
+
+        async void RotateIphone(string direction,string revision)
+        {
+            if(rotating)return;
+            rotating=true;
+            string message="USB 아이폰 확장 화면을 확인하세요.";
+            try {
+                if((direction!="portrait" && direction!="landscape") || revision!=layouts.Revision ||
+                    IphoneDirection(Screen.FromControl(this))==null || !IpadDisplay.UsbEnabled())return;
+                string name=usbScreen;
+                if(!PhoneOrientation.Request(name,direction)) {
+                    message="방향을 바꾸지 못했습니다. 아이폰 연결과 spacedesk 해상도를 확인하세요.";
+                    return;
+                }
+                // The driver can acknowledge the request before Windows finishes resizing.
+                message="화면 방향을 확인하지 못했습니다. 아이폰에서 연결 상태를 확인하세요.";
+                for(int attempt=0;attempt<12;attempt++) {
+                    await Task.Delay(250);
+                    if(stopped || !Visible || WindowState==FormWindowState.Minimized || usbScreen!=name ||
+                        layouts.Revision!=revision || (full && fullScreenName!=name))return;
+                    var target=PhoneOrientation.Target(name);
+                    if(target==null || PhoneOrientation.Direction(target.Bounds.Width,target.Bounds.Height)!=direction)
+                        continue;
+                    if(!full)MoveScreen(target,true);
+                    else RefitPhone(target);
+                    if(IphoneDirection(Screen.FromControl(this))==direction && Bounds==target.Bounds &&
+                        web.Bounds==ClientRectangle) {
+                        message=(direction=="portrait"?"세로":"가로")+" 화면에 맞췄습니다.";
+                        return;
+                    }
+                }
+            } catch(Exception ex) {
+                if(!(ex is System.Security.SecurityException || ex is UnauthorizedAccessException ||
+                    ex is IOException || ex is EntryPointNotFoundException || ex is InvalidOperationException))throw;
+                message="Windows에서 아이폰 화면 방향을 변경할 수 없습니다.";
+            } finally {
+                rotating=false;
+                if(!stopped) {
+                    Config();
+                    Send(new {type="orientationResult",message});
+                }
+            }
         }
 
         internal void RestoreWindow()
@@ -181,17 +267,22 @@ namespace MyDesk
             if(ready && !verify)PollLimits();
         }
 
-        void Work(string id)
+        void Work(string id,int turn)
         {
             if(!MyDesk.Controls.IsWorkApp(id) || board!=null) return;
             string file;
             bindings.TryGetValue(id,out file);
             if(file!=null && !MyDesk.Controls.LocalExe(file)) { Notify("설정에서 실행 파일을 다시 선택하세요.");return; }
-            var view=new WorkBoard(id,()=>MyDesk.Controls.WorkWindows(id,file),()=>controller.Launch(id,file),VisibleTasks.Read,dark);
+            if(!full || usbKind!="iphone" || (turn!=1 && turn!=-1))turn=0;
+            var view=new WorkBoard(id,()=>MyDesk.Controls.WorkWindows(id,file),()=>controller.Launch(id,file),VisibleTasks.Read,dark,turn);
             view.Bounds=RectangleToScreen(ClientRectangle);
             board=view;
             view.FormClosed+=delegate { board=null; };
-            try { view.Show(this); }
+            try {
+                view.Show(this);
+                // Handle creation can resize a borderless window to the primary work area.
+                if(!view.IsDisposed)view.Bounds=RectangleToScreen(ClientRectangle);
+            }
             catch { board=null;view.Dispose();throw; }
         }
 
@@ -394,6 +485,7 @@ namespace MyDesk
         {
             string here=full && !Visible?fullScreenName:Screen.FromControl(this).DeviceName;
             if(!layouts.Select(usbScreen!=null && usbScreen==here?usbKind:null))return false;
+            tools.Cancel();
             PaintTheme();
             if(board!=null)board.Close();
             return true;
@@ -420,12 +512,16 @@ namespace MyDesk
             var saved=layouts.Current;
             var layout=new {device=layouts.Device,revision=layouts.Revision,mode=saved.Mode,forcePhone=saved.ForcePhone,
                 size=saved.TextSize,face=saved.Face,favorites=saved.Favorites,boards=saved.Boards};
+            var currentScreen=Screen.FromControl(this);
             var displays=Screen.AllScreens.Select((s,i)=>new {
-                index=i, width=s.Bounds.Width,height=s.Bounds.Height,primary=s.Primary,
-                current=s.DeviceName==Screen.FromControl(this).DeviceName
+                index=i, width=s.DeviceName==currentScreen.DeviceName?currentScreen.Bounds.Width:s.Bounds.Width,
+                height=s.DeviceName==currentScreen.DeviceName?currentScreen.Bounds.Height:s.Bounds.Height,primary=s.Primary,
+                current=s.DeviceName==currentScreen.DeviceName
             }).ToArray();
             var paths=bindings.ToDictionary(k=>k.Key,k=>Path.GetFileName(k.Value));
-            Send(new { type="config", full, layout, displays, paths, bindable, buttons=PersonalActions.Catalog(home,false),theme=dark?"dark":"light" });
+            Send(new { type="config", full, layout, displays, phoneOrientation=IphoneDirection(currentScreen),
+                usbOffer=full&&currentScreen.DeviceName==usbScreen?null:usbOffer,windowsRotation,
+                paths, bindable, buttons=PersonalActions.Catalog(home,false),theme=dark?"dark":"light" });
         }
 
         static string Field(Dictionary<string,object> msg,string key) {
@@ -444,7 +540,7 @@ namespace MyDesk
                 if(input.Length>140000) return;
                 var message=json.Deserialize<Dictionary<string,object>>(input);
                 string type=Field(message,"type"), id=Field(message,"id");
-                if(type!="board"&&input.Length>1024)return;
+                if(type!="board"&&input.Length>(type=="tools"?8192:1024))return;
                 if(type=="ready" && !ready){
                     stage="sample"; ready=true;
                     Config(); Sample();
@@ -458,7 +554,8 @@ namespace MyDesk
                 if(type=="launch" || type=="personal" || type=="shortcut")step=Field(message,"step");
                 int n;
                 switch(type){
-                    case "work": Work(id);break;
+                    case "work": Int32.TryParse(Field(message,"turn"),out n);Work(id,n);break;
+                    case "tools": RunTool(id,Field(message,"request"),message);break;
                     case "details": detailed=id=="RAM";if(detailed)Sample(); break;
                     case "launch":
                         string file; bindings.TryGetValue(id,out file);
@@ -468,7 +565,7 @@ namespace MyDesk
                         Send(new { type="launched",id,message=messageText });
                         break;
                     case "shortcut": Notify(controller.Shortcut(Field(message,"profile"),id));accepted=true;break;
-                    case "media": if(Int32.TryParse(Field(message,"value"),out n)) Media(id,n);break;
+                    case "media": if(Int32.TryParse(Field(message,"value"),out n)) Media(id,n,Field(message,"step"));break;
                     case "check":
                     case "limits": if(quotaFeeds.ContainsKey(id))ReadLimits(id,true,type=="limits");break;
                     case "layout": SaveLayout(message);break;
@@ -483,15 +580,17 @@ namespace MyDesk
                     case "buttons": PersonalActions.Manage(home);Config();break;
                     case "personal": PersonalActions.Run(home,id,false,controller);accepted=true;break;
                     case "favorites":
+                        bool savedFavorites=false;
                         try {
                             if(SelectLayout() || !message.ContainsKey("id") || !(message["id"] is string) ||
                                 !layouts.SaveFavorites(Field(message,"revision"),id))Notify("기기가 변경됐거나 잘못된 즐겨찾기입니다.");
-                            else Notify("즐겨찾기를 저장했습니다.");
+                            else savedFavorites=true;
                         } catch(Exception ex) {
                             if(!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
                             Notify("즐겨찾기를 저장하지 못했습니다.");
                         }
                         Config();
+                        Send(new {type="favoritesSaved",ok=savedFavorites,request=Field(message,"request")});
                         break;
                     case "typography":
                         try {
@@ -503,6 +602,15 @@ namespace MyDesk
                         }
                         break;
                     case "configure": Config();break;
+                    case "usb":
+                        if(Visible && usbOffer!=null && UsbRequested!=null && Field(message,"offer")==usbOffer)
+                            BeginInvoke((Action)delegate {if(!stopped && UsbRequested!=null)UsbRequested();});
+                        break;
+                    case "orientation": RotateIphone(id,Field(message,"revision"));break;
+                    case "refit":
+                        var current=Screen.FromControl(this);
+                        if(CanFitPhone(current))RefitPhone(current);
+                        break;
                     case "bind": Bind(id,false);break;
                     case "unbind": Bind(id,true);break;
                     case "escape":
@@ -567,22 +675,43 @@ namespace MyDesk
             } finally {busy.Remove(id);}
         }
 
-        // Serialize Core Audio changes. Coalesce slider movements rather than dropping the last value.
-        readonly Queue<KeyValuePair<string,int>> audioQueue=new Queue<KeyValuePair<string,int>>();
-        int? newVolume;
-        async void Media(string id,int value)
+        async void RunTool(string op,string request,Dictionary<string,object> message)
         {
-            if(id=="volume")newVolume=value;
-            else if(audioQueue.Count<12) audioQueue.Enqueue(new KeyValuePair<string,int>(id,value));
+            object args;
+            if(!Visible||request.Length==0||!message.TryGetValue("args",out args))return;
+            var revision=layouts.Revision;
+            if(Field(message,"revision")!=revision)return;
+            var paths=bindings;
+            int generation=tools.Generation;
+            var result=await Task.Run(()=>tools.Call(op,args,generation,paths));
+            if(!stopped&&revision==layouts.Revision)Send(new {type="toolsResult",request,result.ok,result.data,result.error});
+        }
+
+        // Serialize Core Audio changes. Coalesce slider movements rather than dropping the last value.
+        readonly Queue<Tuple<string,int,string,string>> audioQueue=new Queue<Tuple<string,int,string,string>>();
+        int? newVolume;
+        async void Media(string id,int value,string step)
+        {
+            if(id=="volume" && step=="")newVolume=value;
+            else if(audioQueue.Count<12)audioQueue.Enqueue(Tuple.Create(id,value,step,layouts.Revision));
+            else {if(step!="")Send(new {type="stepResult",step,ok=false});return;}
             if(audioBusy) return;
             audioBusy=true;
             try{
                 while(!stopped && (audioQueue.Count>0 || newVolume.HasValue)){
                     if(audioQueue.Count>0){
-                        var pair=audioQueue.Dequeue();id=pair.Key;value=pair.Value;
-                    } else {id="volume";value=newVolume.Value;newVolume=null;}
-                    try { await Task.Run(()=>Audio.Apply(id,value)); }
+                        var pair=audioQueue.Dequeue();id=pair.Item1;value=pair.Item2;step=pair.Item3;
+                        if(pair.Item4!=layouts.Revision||!Visible)continue;
+                    } else {id="volume";value=newVolume.Value;newVolume=null;step="";}
+                    int? volume=null;
+                    bool ok=false;
+                    try {
+                        await Task.Run(()=>Audio.Apply(id,value));
+                        if(step!="" && id=="volume")volume=await Task.Run(()=>Audio.CurrentVolume());
+                        ok=true;
+                    }
                     catch {Notify("오디오 장치 또는 미디어 앱을 확인하세요.");}
+                    if(step!="")Send(new {type="stepResult",step,ok,volume});
                 }
             }finally{audioBusy=false;}
             Sample();
@@ -649,6 +778,7 @@ namespace MyDesk
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             stopped=true;
+            tools.Cancel();
             if(!verify)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged;
             timeout.Dispose();watch.Dispose();poll.Dispose();
             if(!sampling)meters.Dispose();

@@ -38,13 +38,23 @@ const MyDeskFavorites=(()=>{
       #favorites[open]{display:flex}#favorites p{display:none}
     }`;
     document.head.append(style);
-    function close(){document.getElementById('favorites')?.close()}
-    function open(catalog,selected,slots,onSave){
+    function close(){
+        const modal=document.getElementById('favorites');
+        const saved=modal?.open?modal.snapshot():null;
+        modal?.close();modal?.remove();
+        return saved;
+    }
+    function open(catalog,selected,slots,onSave,resume){
         if(document.getElementById('favorites'))return;
         const names=new Map(catalog.map(item=>[item.id,item]));
         const defaults=Array.from(names.keys());
-        let custom=selected.length>0,draft=custom?selected.slice():defaults.slice(),busy=false;
+        const initial=resume??selected;
+        let custom=initial.length>0,draft=custom?initial.slice():defaults.slice(),busy=false;
         const modal=document.createElement('dialog');
+        modal.snapshot=()=>{
+            const ids=custom?draft.slice():[];
+            return ids.join(',')===selected.join(',')?null:ids;
+        };
         modal.id='favorites';modal.setAttribute('aria-labelledby','favTitle');
         modal.innerHTML='<div class="favHead"><h2 id="favTitle">즐겨찾기 편집</h2><small aria-live="polite"></small></div>'+
             '<p>앱 이름을 누르면 맨 앞으로 옮깁니다. 화면에 맞춰 앞에서부터 최대 '+slots+'개가 보입니다.</p>'+
@@ -92,7 +102,11 @@ const MyDeskFavorites=(()=>{
             if(btn.hasAttribute('data-commit')){
                 busy=true;btn.disabled=true;
                 try{await onSave(custom?draft.slice():[]);modal.close()}
-                catch{get('small').textContent='저장 실패';busy=false;btn.disabled=false}
+                catch(error){
+                    get('small').textContent='저장 실패';
+                    get('p').textContent=error?.status===409?'다른 창에서 변경됨 · 초안 유지':'저장하지 못했습니다. 연결을 확인하고 다시 저장하세요.';
+                    busy=false;btn.disabled=false;btn.textContent='다시 저장';
+                }
                 return;
             }
             if(btn.hasAttribute('data-reset-order')){
@@ -115,6 +129,7 @@ const MyDeskFavorites=(()=>{
             }
         };
         render();modal.showModal();
+        if(resume)get('p').textContent='저장하지 않은 즐겨찾기 순서를 복원했습니다.';
     }
     return {open,close};
 })();

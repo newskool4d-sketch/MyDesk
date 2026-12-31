@@ -34,21 +34,30 @@ let metrics={},audio=null,seen=new Set(),ai={Codex:{},Claude:{},Antigravity:{}},
 // spacedesk provides a Windows viewport, so iOS safe-area values are unavailable.
 // Keep the same grid at native resolution and when Windows applies display scaling.
 let forcePhone=false,phone=false,sideways=false;
+// A fixed spacedesk stream can keep its original aspect ratio. Turn the
+// dashboard within it, and size the layout using its new logical dimensions.
+let turn=0,reverseTurn=false;
 function sizeLayout(){
-    const w=innerWidth,h=innerHeight;
+    const w=turn?innerHeight:innerWidth,h=turn?innerWidth:innerHeight;
     if(!w||!h)return false;
     const ratio=w/h;
     const phoneDisplay=forcePhone||config.layout?.device==='iphone';
-    const landscape=w>=736 && (h<=490 || (ratio>=1.9 && ratio<=2.32) || (phoneDisplay && w>h));
+    // A scaled iPhone can be narrower than the desktop breakpoint even sideways.
+    const landscape=phoneDisplay?w>h:w>=736 && (h<=490 || (ratio>=1.9 && ratio<=2.32));
     const compact=landscape || phoneDisplay || w<736 || h>w*1.65;
     const scale=landscape?Math.min(w/926,h/428):compact?Math.min(w/428,h/926):Math.min(w/1194,h/834);
-    const zoom=Math.max(1,scale);
+    // Fit the smallest usable phone grid when Windows reports fewer logical pixels.
+    const minimum=landscape?Math.min(1,w/812,h/375):phoneDisplay?Math.min(1,w/360,h/748):1;
+    const zoom=Math.max(minimum,scale);
     const root=document.documentElement;
+    if(turn)root.dataset.turn=String(turn);
+    else delete root.dataset.turn;
     root.style.setProperty('--ui-scale',zoom.toFixed(4));
     root.dataset.handset=landscape?'landscape':compact?'portrait':'';
     root.classList.toggle('phoneTall',compact&&!landscape&&h/zoom>=794);
     root.classList.toggle('phoneShort',landscape&&h/zoom<408);
     const changed=phone!==compact||sideways!==landscape;
+    if(changed&&compact)window.scrollTo(0,0);
     phone=compact;
     sideways=landscape;
     return changed;
@@ -158,13 +167,27 @@ function shortLabel(q){
     return !n?'단기':n%60===0?n/60+'시간':n+'분';
 }
 function send(type,id='',extra={}){
+    if(type==='work'&&turn)extra={...extra,turn:String(turn)};
     if(host)host.postMessage({type,id,...extra});
     else toast('Windows에서 MyDesk.exe를 실행하세요.');
 }
-function toast(text){
+const toolCalls=new Map();
+let toolSerial=0;
+function callTool(id,args={}){
+    return new Promise((resolve,reject)=>{
+        const request=String(++toolSerial);
+        const timer=setTimeout(()=>{
+            toolCalls.delete(request);
+            reject(Error('결과를 확인하지 못했습니다. PC에서 상태를 확인하세요.'));
+        },12000);
+        toolCalls.set(request,{resolve,reject,timer});
+        send('tools',id,{args,request,revision:config.layout?.revision});
+    });
+}
+function toast(text,duration=2700){
     const t=$('#toast');
     t.textContent=text;t.hidden=false;clearTimeout(alertId);
-    alertId=setTimeout(()=>t.hidden=true,2700);
+    alertId=setTimeout(()=>t.hidden=true,duration);
 }
 function themeButton(){
     const dark=document.documentElement.dataset.theme==='dark';
@@ -178,13 +201,55 @@ function applyTheme(theme){
     previous.outerHTML=themeButton();
     if(focused)$('.themeTool').focus({preventScroll:true});
 }
+// Only the native host can identify an extended USB iPhone. A forced layout is visual only.
+let orientationTimer,rotationHintShown=false;
+const rotationHint='아이폰을 돌린 뒤 오른쪽 위 ‘회전’ 버튼을 누르세요.';
+function hideRotationHint(){
+    if($('#toast').textContent===rotationHint)$('#toast').hidden=true;
+}
+function nextOrientation(windows=false){
+    if(config.layout?.device!=='iphone'||!['landscape','portrait'].includes(config.phoneOrientation))return '';
+    if(windows)return config.windowsRotation===false?'':config.phoneOrientation==='landscape'?'portrait':'landscape';
+    return config.full?(sideways?'portrait':'landscape'):'';
+}
+function turnDashboard(flip){
+    hideRotationHint();
+    if(dialog.open)dialog.close();
+    if(flip)reverseTurn=!reverseTurn;
+    const angle=config.phoneOrientation==='landscape'?-1:1;
+    turn=turn&&!flip?0:reverseTurn?-angle:angle;
+    sizeLayout();
+    render();
+}
+function orientationButton(inSettings=false){
+    const target=nextOrientation();
+    if(!target&&config.usbOffer){
+        const label=esc('USB 화면에 열기 · '+config.usbOffer);
+        return '<button class="'+(inSettings?'row entry':'tool')+' orientationTool" data-attach-usb aria-label="'+label+'" title="'+label+'"><span>'+(inSettings?label:'USB')+'</span></button>';
+    }
+    if(!target)return '';
+    const portrait=target==='portrait';
+    const label=portrait?'세로로 전환':'가로로 전환';
+    const shape=portrait?'x="7" y="7" width="10" height="15"':'x="3" y="9" width="18" height="12"';
+    const glyph=`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect ${shape} rx="2"/><path d="M4 6a10 10 0 0 1 15 0m0-4v4h-4"/></svg>`;
+    return `<button class="${inSettings?'row entry':'tool'} orientationTool" data-orientation="${target}"
+        aria-label="${inSettings?label:'회전, '+label}" title="${label}" ${orientationTimer?'disabled':''}>${inSettings?'<span>'+label+'</span>'+glyph:glyph+'<span>회전</span>'}</button>`;
+}
+function finishOrientation(message){
+    clearTimeout(orientationTimer);
+    orientationTimer=null;
+    $all('[data-orientation],[data-win-orientation]').forEach(b=>b.disabled=false);
+    if(message)toast(message);
+}
 function head(){
-    return `<header>
-     <button class="brand" data-detail="library" aria-haspopup="dialog" aria-label="MyDesk 전체 앱" title="전체 앱">${icon('logo')}MyDesk<span>전체 앱</span>${icon('down','chev')}</button>
+    const rotate=orientationButton();
+    return `<header${rotate?' class="withRotation"':''}>
+     <button class="brand" data-detail="library" aria-haspopup="dialog" aria-label="MyDesk 전체 앱" title="전체 앱">${icon('logo')}${rotate&&!sideways?'':'MyDesk<span>전체 앱</span>'+icon('down','chev')}</button>
      <nav class="layout" aria-label="배치">${Object.entries(modes).map(([key,name])=>
        `<button data-mode="${key}" aria-label="${key} ${name}" title="${key} ${name}" aria-pressed="${mode===key}"><b>${key}</b><span>${name}</span></button>`).join('')}</nav>
      <div class="headgroup"><span class="time">${clock()}</span>
-     ${themeButton()}
+     ${themeButton()}${rotate}
      <button class="tool screenTool" aria-label="전체화면 전환" title="전체화면 전환 (F11)" data-action="fullscreen">${icon(config.full?'collapse':'expand')}</button>
      <button class="tool" data-detail="pc" aria-label="화면과 앱 설정" title="화면과 앱 설정">${icon('tune')}</button></div>
     </header>`;
@@ -310,7 +375,7 @@ function tabs(){return `<nav class="tabs" aria-label="작업 선택">${profiles.
 function favoriteSlots(quick){
     return quick?(phone?3:6):phone?(mode==='A'&&!tab?9:12):mode==='A'?12:18;
 }
-function editFavorites(){
+function editFavorites(resume){
     const order=phone?phoneApps:appIds;
     const catalog=order.map(id=>{
         const [label,ic]=apps[appIds.indexOf(id)];
@@ -318,9 +383,8 @@ function editFavorites(){
     });
     const {revision,favorites}=config.layout||{};
     dialog.close();
-    MyDeskFavorites.open(catalog,favorites?favorites.split(','):[],favoriteSlots(mode==='C'),ids=>{
-        send('favorites',ids.join(','),{revision});
-    });
+    MyDeskFavorites.open(catalog,favorites?favorites.split(','):[],favoriteSlots(mode==='C'),
+        ids=>saveEditor('favorites',ids.join(','),revision),resume);
 }
 function grid(quick=false){
     const count=favoriteSlots(quick);
@@ -359,12 +423,51 @@ function VariantA(){
 }
 function VariantB(){return sideways?VariantA():`<div class="stack">${strip()}${tabs()}${grid()}${sound()}</div>`}
 
-let boardRequest=0,boardPending,stepPending;
-function boardAction(type,id,extra,wait){
+let boardRequest=0,boardPending,stepPending,usbDisconnected=false;
+// Drafts stay in this WebView and use the destination's current revision only after reconnect.
+const usbDrafts=new Map();
+const draftKey=()=>config.layout?.device+':'+mode;
+function stopStep(){
+    if(!stepPending)return;
+    clearTimeout(stepPending.timer);stepPending.resolve(false);stepPending=null;
+}
+function leaveLayout(){
+    MyDeskTools.close();
+    for(const job of toolCalls.values()){
+        clearTimeout(job.timer);job.reject(Error('연결이 변경됐습니다.'));
+    }
+    toolCalls.clear();
+    stopStep();
+    const board=MyDeskBoards.close(),favorites=MyDeskFavorites.close();
+    if((board||favorites)&&['iphone','ipad'].includes(config.layout?.device))
+        usbDrafts.set(draftKey(),{board,favorites});
+    if(boardPending){
+        clearTimeout(boardPending.timer);boardPending.reject();boardPending=null;
+    }
+}
+function restoreEditor(){
+    const key=draftKey(),saved=usbDrafts.get(key);
+    if(!saved)return;
+    usbDrafts.delete(key);
+    if(saved.board)MyDeskBoards.open(boardOptions(),0,saved.board);
+    else editFavorites(saved.favorites);
+}
+function saveEditor(type,id,revision,extra={}){
+    return new Promise((resolve,reject)=>{
+        if(!host||!revision||boardPending||usbDisconnected||revision!==config.layout?.revision)return reject();
+        const request=String(++boardRequest);
+        boardPending={type:type+'Saved',request,resolve,reject,timer:setTimeout(()=>{
+            boardPending=null;reject();
+        },6000)};
+        send(type,id,{revision,...extra,request});
+    });
+}
+function boardAction(type,id,extra,wait,context){
     if(!wait){send(type,id,extra);return}
+    if(!host||stepPending||usbDisconnected)return false;
     return new Promise(resolve=>{
         const step=String(++boardRequest);
-        stepPending={step,resolve,timer:setTimeout(()=>{stepPending=null;resolve(false)},7000)};
+        stepPending={step,resolve,context,timer:setTimeout(stopStep,7000)};
         send(type,id,{...extra,step});
     });
 }
@@ -396,7 +499,8 @@ function boardOptions(){
             const n=id==='volume'?audio?.volume:metrics[id];
             return [percent(n),id==='volume'&&audio?.muted?'음소거':id==='ram'&&Number.isFinite(metrics.usedGB)?fmt(metrics.usedGB)+' GB':'',n];
         },
-        run(key,wait=false){
+        run(key,wait=false,context){
+            if(wait&&(revision!==config.layout?.revision||selected!==mode))return false;
             const [group,id,cmd]=key.split(':');
             if(group==='widget'){
                 if(id==='time')return showDetail('pc');
@@ -405,23 +509,19 @@ function boardOptions(){
                 if(workApps.includes(id)&&!pending.has(id))send('check',id);
             }else if(group==='media'){
                 if(id==='quieter'||id==='louder'){
-                    if(!Number.isFinite(audio?.volume)){toast('음량을 확인할 수 없습니다.');return false}
-                    send('media','volume',{value:String(Math.max(0,Math.min(100,audio.volume+(id==='louder'?5:-5))))});
-                }else send('media',id,{value:'0'});
+                    const volume=context?.volume??audio?.volume;
+                    if(!Number.isFinite(volume)){toast('음량을 확인할 수 없습니다.');return false}
+                    const value=String(Math.max(0,Math.min(100,volume+(id==='louder'?5:-5))));
+                    return boardAction('media','volume',{value},wait,context);
+                }
+                return boardAction('media',id,{value:'0'},wait);
             }else if(group==='app')return boardAction('launch',id,{},wait);
             else if(group==='work')send('work',id);
             else if(group==='key')return boardAction('shortcut',cmd,{profile:id},wait);
             else if(group==='local')return boardAction('personal',key,{},wait);
         },
         save(board){
-            return new Promise((resolve,reject)=>{
-                if(!host||!revision||boardPending||revision!==config.layout?.revision)return reject();
-                const request=String(++boardRequest);
-                boardPending={request,resolve,reject,timer:setTimeout(()=>{
-                    boardPending=null;reject();
-                },6000)};
-                send('board',selected,{revision,data:JSON.stringify(board),request});
-            });
+            return saveEditor('board',selected,revision,{data:JSON.stringify(board)});
         }
     };
 }
@@ -439,6 +539,7 @@ function render(){
 }
 // Never replace an active key or slider when a background sample arrives.
 function updateData(){
+    if(usbDisconnected)return;
     if(MyDeskBoards.active){
         MyDeskBoards.refresh();
         if(dialog.open&&['RAM','CPU','GPU','Codex','Claude','Antigravity'].includes(detailKey))showDetail(detailKey,true);
@@ -480,10 +581,12 @@ function saveLayout(){
 }
 function setMode(key){
     if(!modes[key]||key===mode)return;
+    stopStep();
     mode=key;
     render();
     saveLayout();
     $('#toast').hidden=true;
+    restoreEditor();
 }
 function showDetail(k,refresh=false){
     const line=(a,b)=>`<div class="row entry"><span>${esc(a)}</span><b>${esc(b)}</b></div>`;
@@ -491,7 +594,7 @@ function showDetail(k,refresh=false){
     let title=k,body='';
     if(k==='library'){
         title='전체 앱';
-        body=option(mode+'형 화면 편집','data-edit-screen')+option('즐겨찾기 편집','data-edit-favorites')+'<div class="library">'+apps.map(([text,ic,color],n)=>{
+        body=option('업무 도구','data-desk-tools')+option(mode+'형 화면 편집','data-edit-screen')+option('즐겨찾기 편집','data-edit-favorites')+'<div class="library">'+apps.map(([text,ic,color],n)=>{
             const id=appIds[n];
             const attr=workApps.includes(id)?`data-work="${id}" aria-label="${text} 작업창 보기"`:`data-launch="${id}"`;
             return `<button ${attr} style="--accent:${color}">${appIcon(ic)}${text}</button>`;
@@ -499,7 +602,18 @@ function showDetail(k,refresh=false){
     }else if(k==='pc'){
         title='화면과 앱 설정';
         const device={iphone:'아이폰',ipad:'아이패드'}[config.layout?.device];
+        const current=config.displays.find(d=>d.current);
+        const usbScreen=(device||forcePhone)&&current&&!current.primary&&current.width&&current.height;
+        const winTarget=nextOrientation(true);
         body=(device?line('배치와 테마 자동 저장',device+' · '+mode+'형'):'')+
+            orientationButton(true)+
+            (turn?option('상하 반전','data-action="flip"'):'')+
+            option('업무 도구','data-desk-tools')+
+            (usbScreen?line('Windows 화면',(current.width>current.height?'가로':'세로')+' · '+current.width+' × '+current.height)+
+                (winTarget?option('Windows 화면도 '+(winTarget==='portrait'?'세로':'가로')+'로 전환','data-win-orientation="'+winTarget+'"'+(orientationTimer?' disabled':'')):'')+
+                (config.full?option('현재 화면에 다시 맞추기','data-action="refit"'):'')+
+                (nextOrientation()?'<p>'+rotationHint+' MyDesk의 배치와 크기가 함께 바뀝니다. 검은 여백이 보이면 spacedesk Viewer의 자동 회전을 끄고 화면이 꽉 차는 방향에서 다시 연결하세요.</p>':
+                '<p>위 방향이 기기와 다르면 화면 회전 잠금을 풀고 spacedesk Viewer의 Settings → Rotation에서 Auto rotation을 켜세요.</p>'):'')+
             option(mode+'형 화면 편집','data-edit-screen')+option('내 버튼 관리','data-action="buttons"')+
             option('즐겨찾기 편집','data-edit-favorites')+MyDeskText.picker()+
             option(config.full?'창으로 돌아가기':'전체화면','data-action="fullscreen"','F11')+
@@ -594,30 +708,55 @@ function showDetail(k,refresh=false){
 }
 function handleMessage({data:m}){
     switch(m.type){
-        case 'stepResult':
-            if(stepPending&&m.step===stepPending.step){
-                clearTimeout(stepPending.timer);stepPending.resolve(m.ok);stepPending=null;
+        case 'toolsResult': {
+            const job=toolCalls.get(m.request);
+            if(!job)break;
+            clearTimeout(job.timer);toolCalls.delete(m.request);
+            if(m.ok)job.resolve(m.data);
+            else job.reject(Error(m.error||'업무 도구를 실행하지 못했습니다.'));
+            break;
+        }
+        case 'disconnected':
+            if(['iphone','ipad'].includes(config.layout?.device)){
+                usbDisconnected=true;
+                leaveLayout();
             }
             break;
+        case 'stepResult':
+            if(stepPending&&m.step===stepPending.step){
+                const {timer,resolve,context}=stepPending;
+                clearTimeout(timer);stepPending=null;
+                const ok=m.ok===true&&(!context||(Number.isFinite(m.volume)&&m.volume>=0&&m.volume<=100));
+                if(ok&&context)context.volume=m.volume;
+                resolve(ok);
+            }
+            break;
+        case 'favoritesSaved':
         case 'boardSaved':
-            if(boardPending&&m.request===boardPending.request){
+            if(boardPending&&m.type===boardPending.type&&m.request===boardPending.request){
                 clearTimeout(boardPending.timer);
-                if(m.ok){boardPending.resolve();toast('화면을 저장했습니다.')}
+                if(m.ok===true){boardPending.resolve();toast(m.type==='boardSaved'?'화면을 저장했습니다.':'즐겨찾기를 저장했습니다.')}
                 else boardPending.reject();
                 boardPending=null;
             }
             break;
+        case 'orientationResult':finishOrientation(m.message);break;
         case 'config': {
-            const changed=m.layout && (m.layout.revision!==config.layout?.revision || m.layout.device!==config.layout?.device);
+            const changed=m.layout && (usbDisconnected||m.layout.revision!==config.layout?.revision || m.layout.device!==config.layout?.device);
+            const offered=m.usbOffer!==config.usbOffer;
+            const rotated=m.phoneOrientation!==config.phoneOrientation||m.full!==config.full||offered;
             const moved=config.displays.find(d=>d.current)?.index!==m.displays.find(d=>d.current)?.index;
+            const resetTurn=turn&&(rotated||moved||changed||!m.full||m.layout?.device!=='iphone');
+            if(resetTurn)turn=0;
             const reordered=m.layout?.favorites!==config.layout?.favorites||
                 m.layout?.boards?.[mode]!==config.layout?.boards?.[mode]||
                 JSON.stringify(m.buttons)!==JSON.stringify(config.buttons);
+            if(changed)leaveLayout();
+            usbDisconnected=false;
             config=m;
             if(m.layout)MyDeskText.apply(m.layout.size,m.layout.face);
             if(changed){
-                MyDeskBoards.close();
-                MyDeskFavorites.close();
+                finishOrientation();
                 if(dialog.open)dialog.close();
                 moving=false;
                 tab=0;
@@ -625,8 +764,16 @@ function handleMessage({data:m}){
                 forcePhone=m.layout.forcePhone===true;
             }else if(!m.layout&&moved)forcePhone=false;
             applyTheme(m.theme);
-            if(sizeLayout()||changed||reordered)render();
+            if(sizeLayout()||changed||reordered||rotated||resetTurn||moved)render();
+            if(changed)restoreEditor();
             $('.screenTool').innerHTML=icon(config.full?'collapse':'expand');
+            if(!m.phoneOrientation||changed)rotationHintShown=false;
+            if(!nextOrientation())hideRotationHint();
+            else if(!rotationHintShown&&!dialog.open){
+                rotationHintShown=true;
+                toast(rotationHint,5000);
+            }
+            if(offered&&m.usbOffer&&!dialog.open)toast('오른쪽 위 USB 버튼으로 '+m.usbOffer+' 화면을 확인하세요.',6500);
             if(dialog.open&&['pc','apps'].includes(detailKey))showDetail(detailKey,true);
             break;
         }
@@ -703,6 +850,14 @@ document.addEventListener('click',event=>{
         if(config.layout)saveLayout();
         else send('theme',theme);
     }
+    else if('attachUsb' in d&&config.usbOffer){
+        if(dialog.open)dialog.close();
+        send('usb','',{offer:config.usbOffer});
+    }
+    else if('deskTools' in d){
+        dialog.close();
+        MyDeskTools.open({wireless:false,call:callTool,work:id=>send('work',id)});
+    }
     else if('editScreen' in d)editBoard();
     else if('editFavorites' in d)editFavorites();
     else if(d.mode)setMode(d.mode);
@@ -720,6 +875,27 @@ document.addEventListener('click',event=>{
         saveLayout();
         if(sizeLayout())render();
         showDetail('pc',true);
+    }
+    else if(d.orientation){
+        if(orientationTimer||d.orientation!==nextOrientation())return;
+        turnDashboard(false);
+    }
+    else if(d.action==='flip'){
+        if(turn&&!orientationTimer&&nextOrientation())turnDashboard(true);
+    }
+    else if(d.winOrientation){
+        if(orientationTimer||d.winOrientation!==nextOrientation(true))return;
+        if(dialog.open)dialog.close();
+        $all('[data-orientation],[data-win-orientation]').forEach(b=>b.disabled=true);
+        orientationTimer=setTimeout(()=>finishOrientation('화면 방향을 확인하지 못했습니다. USB 연결을 확인하세요.'),8000);
+        send('orientation',d.winOrientation,{revision:config.layout.revision});
+    }
+    else if(d.action==='refit'){
+        dialog.close();
+        send('refit');
+        window.scrollTo(0,0);
+        sizeLayout();
+        render();
     }
     else if(d.action==='auto'){autoProfile=!autoProfile;showDetail('pc',true)}
     else if(d.action||d.display!=null){dialog.close();send(d.action||'display',d.display)}
@@ -740,7 +916,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{if(e.target.type==='range')e.target.blur()});
 document.addEventListener('keydown',e=>{
-    if(MyDeskBoards.editing)return;
+    if(MyDeskBoards.editing||MyDeskTools.active)return;
     if(e.key==='F11'){e.preventDefault();dialog.close();send('fullscreen');return}
     if(dialog.open||$('#favorites')||e.target.matches('input,select,textarea,[contenteditable]')||e.altKey||e.metaKey||e.ctrlKey)return;
     if(e.key==='Escape'){e.preventDefault();send('escape');return}

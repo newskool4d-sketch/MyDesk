@@ -64,6 +64,7 @@ namespace MyDesk
         {
             var json=new JavaScriptSerializer();
             var controls=new Controls();
+            var tools=new DeskTools(Home,true);
             using(var meters=new Metrics())
             using(var input=new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false)))
             using(var output=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)) {AutoFlush=true}){
@@ -71,7 +72,10 @@ namespace MyDesk
                 while((line=input.ReadLine())!=null){
                     string result;
                     try{
-                        result=json.Serialize(line.Length<=64?Dispatch(line.Split(' '),meters,controls):new {ok=false});
+                        if(line.StartsWith("tools ",StringComparison.Ordinal)&&line.Length<=256){
+                            var req=json.Deserialize<Dictionary<string,object>>(line.Substring(6));
+                            result=json.Serialize(tools.Call((string)req["op"],req["args"]));
+                        }else result=json.Serialize(line.Length<=64?Dispatch(line.Split(' '),meters,controls):new {ok=false});
                     }catch{result="{\"ok\":false}";}
                     output.WriteLine(result);
                 }
