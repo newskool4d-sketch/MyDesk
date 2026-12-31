@@ -629,6 +629,15 @@ html[data-handset="landscape"] #info button:active{transform:none}
 [data-handset="landscape"] .phone .layout button span{display:inline;font-size:12px}
 [data-handset="landscape"] .phone .time{display:inline;font-size:16px;padding-left:0;min-width:56px}
 [data-handset="landscape"] .phone .headgroup .screenTool{display:flex}
+.phone .withRotation .orientationTool,dialog .entry.orientationTool{color:var(--blue)}
+.phone header .orientationTool{flex-direction:column;padding:0;gap:1px;font-size:12px;font-weight:700;line-height:1.1}
+.phone header .orientationTool svg{width:20px;height:20px}
+.orientationTool:disabled{opacity:.5;cursor:wait}
+[data-handset="landscape"] .phone .withRotation .screenTool{display:none}
+[data-handset="portrait"] .phone .withRotation,
+[data-handset="portrait"] .phone .withRotation .headgroup{gap:3px}
+[data-handset="portrait"] .phone .withRotation .brand{min-width:44px}
+[data-handset="portrait"] .phone .withRotation .brand svg:first-child{display:block;width:24px;height:24px}
 [data-handset="landscape"] .phone .content,[data-handset="landscape"] .phone .stack{
   display:grid;grid-template-columns:minmax(0,var(--rail)) minmax(0,1fr);
   grid-template-rows:minmax(0,1fr);gap:14px;min-height:0
@@ -664,6 +673,49 @@ html[data-handset="landscape"] #info button:active{transform:none}
 [data-handset="landscape"] #info{max-height:calc(100dvh / var(--ui-scale) - 54px)}
 [data-handset="landscape"] #toast{bottom:28px}
 .phoneShort main.phone{--pad:44px;--gap:6px;--rail:44%;padding-top:2px;padding-bottom:21px}
+
+/* Turn inside a fixed USB stream. Keep the full logical surface, including
+   the toast. Modal dialogs live in the top layer outside the body transform. */
+html[data-turn]{--angle:90deg;overflow:hidden}
+html[data-turn="-1"]{--angle:-90deg}
+[data-turn] body{
+  position:fixed;left:50%;top:50%;width:100dvh;height:100vw;min-height:0;
+  transform:translate(-50%,-50%) rotate(var(--angle));overflow:hidden
+}
+[data-turn] main.phone{height:calc(100vw / var(--ui-scale))}
+[data-turn] dialog:modal{
+  position:fixed;inset:50% auto auto 50%;margin:0;
+  transform:translate(-50%,-50%) rotate(var(--angle))
+}
+[data-turn] #info{
+  width:min(445px,calc(92dvh / var(--ui-scale)));max-width:none;
+  max-height:calc(91vw / var(--ui-scale))
+}
+[data-turn].phoneTall #info{max-height:calc(100vw / var(--ui-scale) - 108px)}
+[data-turn][data-handset="landscape"] #info{max-height:calc(100vw / var(--ui-scale) - 54px)}
+[data-turn] #toast{max-width:calc(94dvh / var(--ui-scale))}
+[data-turn] #favorites[open]{width:min(470px,94dvh);max-width:94dvh;max-height:92vw}
+[data-turn][data-handset="portrait"] #favorites[open]{display:flex}
+[data-turn][data-handset="portrait"] #favorites .favList{max-height:none}
+[data-turn] .bdEditor[open]{
+  max-width:100dvh;max-height:100vw;width:min(1100px,98dvh);height:min(850px,96vw)
+}
+@media(max-height:690px){
+  [data-turn][data-handset="portrait"] .bdBody{
+    grid-template-columns:1fr;grid-template-rows:minmax(0,1.1fr) minmax(0,1fr)
+  }
+  [data-turn][data-handset="portrait"] .bdBody.bdDefault{grid-template-rows:1fr}
+}
+@media(max-width:500px){
+  [data-turn][data-handset="landscape"] .bdBody:not(.bdDefault){
+    grid-template-columns:minmax(0,1fr) minmax(250px,40%);grid-template-rows:1fr
+  }
+  [data-turn][data-handset="landscape"] #favorites[open]{
+    display:grid;width:min(680px,94dvh);grid-template-columns:minmax(190px,39%) minmax(0,1fr);
+    grid-template-rows:auto auto auto minmax(44px,1fr);padding:9px 12px;gap:6px 14px
+  }
+  [data-turn][data-handset="landscape"] #favorites .favList{grid-column:2;grid-row:1/5}
+}
 .phoneShort .phone .signals .matrix{min-height:222px;padding-block:3px}
 .phoneShort .phone .signals .matrix .models{min-height:98px;padding-block:2px}
 .phoneShort .signals .phoneMeter{min-height:46px}

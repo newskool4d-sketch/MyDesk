@@ -2,7 +2,7 @@
 <html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MyDesk · 무선 연결</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/admin.css">
 <script defer src="/admin.js"></script></head>
-<body><header><img src="/mark.svg" width="34" alt="">MyDesk <small id="version">0.4.3</small>
+<body><header><img src="/mark.svg" width="34" alt="">MyDesk <small id="version">0.5.4</small>
 <button id="exit" class="plain">무선 도구 종료</button></header>
 <main>
 <div class="heading"><div><h1>무선 연결</h1><p id="sub">컴퓨터의 연결 상태를 확인하고 있습니다.</p></div><span id="flag">대기 중</span></div>
@@ -12,9 +12,12 @@
 <p class="dim" id="empty" hidden>사용 가능한 사설 IPv4 주소가 없습니다. 네트워크를 확인해 주세요.</p></section>
 <div id="online" hidden><div class="split">
 <section id="join"><h2>기기 등록</h2>
-<div id="scan" hidden><div id="qr"></div><p>카메라로 QR을 스캔하고 Safari나 Chrome에서 여세요. 기기 한 대에 한 번만 사용할 수 있습니다.</p>
+<div id="scan" hidden><div id="qr"></div>
 <p class="pairline"><span id="manual"></span> <span id="timer"></span></p></div>
+<p id="progress" role="status" hidden></p>
 <form id="confirm" hidden autocomplete="off"><p id="prompt"></p>
+<div id="restoreBox" hidden><label>이전 화면 복원<select id="restore"></select></label>
+<p class="dim">같은 기기 종류의 만료된 화면 설정만 복사합니다. 기존 등록은 계속 만료 상태로 남습니다.</p></div>
 <div class="row"><input id="pin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6자리 코드" aria-label="기기에서 보이는 코드" required>
 <button type="submit">승인</button></div></form>
 <button id="cancel" class="plain" hidden>등록 취소</button>
@@ -22,6 +25,9 @@
 </section>
 <div class="stack"><section><h2>등록된 기기 <small id="count"></small></h2>
 <div id="devices"></div></section>
+<section id="archiveBox" hidden><h2>만료된 기기의 화면</h2>
+<p class="dim">접속 권한은 만료됐습니다. 새 기기를 등록할 때 승인 화면에서 설정을 복원할 수 있습니다. 삭제할 때까지 이 PC에 보관합니다.</p>
+<div id="archives"></div></section>
 <section><h2>공유 범위</h2><p id="sharingNote">등록한 기기에서 앱을 열고 음량을 조절하며 CPU·RAM을 볼 수 있습니다. Windows의 ‘내 버튼 관리’에서 무선 공유를 허용한 버튼은 모든 등록 기기에서 실행할 수 있습니다.</p>
 <label><input type="checkbox" id="usage"> AI 잔여량과 초기화 시각 공유</label>
 <p class="dim">켜면 연결 중인 기기에 한해 설치된 도구에서 조회합니다. 로그인 정보는 보내지 않습니다.</p></section></div>

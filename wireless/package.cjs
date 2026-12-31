@@ -14,16 +14,26 @@ const version='node-v24.24.0-'+platform;
 const [extension,expected]=archiveInfo[platform];
 const runtime=path.join(root,'obj','runtimes-030');
 const archive=path.join(runtime,version+'.'+extension);
-if(crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')!==expected)throw Error('Invalid Node.js archive checksum');
 const binary=win?'node.exe':'bin/node';
-cp.execFileSync('tar',['-xf',archive,'-C',runtime,version+'/'+binary,version+'/LICENSE'],{windowsHide:true});
+let runtimeDir=path.join(runtime,version);
+const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+if(win&&!fs.existsSync(archive)){
+    // Offline rebuild with the exact two runtime files shipped in 0.4.0.
+    runtimeDir=path.join(root,'dist','MyDesk','wireless','runtime');
+    if(hash(path.join(runtimeDir,binary))!=='48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'||
+       hash(path.join(runtimeDir,'LICENSE'))!=='64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6')
+        throw Error('Invalid packaged runtime checksum');
+}else{
+    if(hash(archive)!==expected)throw Error('Invalid Node.js archive checksum');
+    cp.execFileSync('tar',['-xf',archive,'-C',runtime,version+'/'+binary,version+'/LICENSE'],{windowsHide:true});
+}
 function put(file,source,contents){
     const name=path.join(output,file);
     fs.mkdirSync(path.dirname(name),{recursive:true});
     if(source)fs.copyFileSync(source,name);else fs.writeFileSync(name,contents);
     console.log(file);
 }
-for(const file of ['WIRELESS.md','ui/icons.js','ui/typography.js','ui/favorites.js','ui/board-model.js','ui/boards.js','ui/boards.css','wireless/store.cjs','wireless/server.cjs','wireless/main.cjs',
+for(const file of ['WIRELESS.md','ui/icons.js','ui/typography.js','ui/favorites.js','ui/board-model.js','ui/boards.js','ui/boards.css','ui/tools.js','ui/tools.css','wireless/store.cjs','wireless/server.cjs','wireless/main.cjs',
     'wireless/adapter.cjs','wireless/quota.cjs','wireless/package.json','wireless/package-lock.json',
     'wireless/public/admin.html','wireless/public/admin.js','wireless/public/admin.css',
     'wireless/public/deck.html','wireless/public/deck.js','wireless/public/deck.css','wireless/public/mark.svg']){
@@ -37,8 +47,8 @@ for(const [name,version] of Object.entries(declared)){
 const forgeSources=fs.readdirSync(path.join(deps,'node-forge','lib')).filter(n=>/^[\w.-]+\.js$/.test(n));
 for(const file of ['qrcode-generator/dist/qrcode.js','qrcode-generator/package.json','node-forge/package.json','node-forge/LICENSE',
     ...forgeSources.map(n=>'node-forge/lib/'+n)])put('wireless/node_modules/'+file,path.join(deps,file));
-put('wireless/runtime/'+path.basename(binary),path.join(runtime,version,binary));
-put('wireless/runtime/LICENSE',path.join(runtime,version,'LICENSE'));
+put('wireless/runtime/'+path.basename(binary),path.join(runtimeDir,binary));
+put('wireless/runtime/LICENSE',path.join(runtimeDir,'LICENSE'));
 if(win){
     put('MyDesk Wireless.cmd',null,'@echo off\r\nstart "" "%~dp0MyDesk.exe" --wireless\r\n');
 }else{

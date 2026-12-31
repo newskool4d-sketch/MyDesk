@@ -13,6 +13,7 @@ namespace MyDesk
     internal sealed class DesktopSession : ApplicationContext
     {
         readonly ConnectionState connection=new ConnectionState();
+        readonly UsbAssociation association=IpadDisplay.Association;
         readonly CloneGuard clones=new CloneGuard();
         readonly string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MyDesk");
         readonly ToolStripMenuItem extend;
@@ -23,7 +24,10 @@ namespace MyDesk
         readonly NotifyIcon tray;
         readonly EventWaitHandle open, standby;
         Dashboard dashboard;
-        bool ending, disposed;
+        bool ending, disposed,confirming;
+        int notified=-1;
+        Screen pendingScreen;
+        string pendingKind;
 
         internal static int Run(bool waitForIpad)
         {
@@ -56,7 +60,7 @@ namespace MyDesk
                 using(System.Diagnostics.Process.Start(info)){}
                 return 0;
             }catch(Exception){
-                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.4.3 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
+                MessageBox.Show("무선 연결 도구를 열 수 없습니다. MyDesk 0.5.4 전체 패키지의 wireless 폴더를 확인하세요.","MyDesk");
                 return 1;
             }
         }
@@ -72,7 +76,7 @@ namespace MyDesk
                 PersonalActions.Manage(home);
                 if(dashboard!=null)dashboard.Config();
             });
-            menu.Items.Add("USB 화면에 다시 열기",null,delegate { connection.Resume();CheckConnection(); });
+            menu.Items.Add("USB 화면에 다시 열기",null,delegate { ReopenUsb(); });
             extend=new ToolStripMenuItem("USB 복제 화면 자동 확장") {
                 Checked=DeviceLayouts.ReadSmall(home,"usb-extend.txt")=="on"
             };
@@ -83,6 +87,9 @@ namespace MyDesk
             tray=new NotifyIcon {Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),
                 Text="MyDesk · iPhone·iPad USB 연결 대기",ContextMenuStrip=menu,Visible=true};
             tray.DoubleClick+=delegate { Open(false); };
+            tray.BalloonTipClicked+=delegate {
+                if(association.NeedsConfirmation && notified==association.Version)ReopenUsb();
+            };
             timer.Tick+=delegate { CheckConnection(); };
             CheckConnection();
             if(!waitForIpad) Open(false);
@@ -93,6 +100,7 @@ namespace MyDesk
         {
             if(dashboard==null) {
                 dashboard=new Dashboard(false);
+                dashboard.UsbRequested+=ReopenUsb;
                 dashboard.SetUsbTarget(activeScreen,activeKind);
                 dashboard.AutoDisplayLost+=delegate { connection.Reset();activeScreen=null;activeKind=null; };
                 dashboard.ManualPlacement+=delegate { connection.Pause(activeKind); };
@@ -133,6 +141,40 @@ namespace MyDesk
             }
         }
 
+        void ReopenUsb()
+        {
+            if(ending || confirming)return;
+            CheckConnection();
+            if(association.NeedsConfirmation) {
+                var target=pendingScreen;
+                string kind=pendingKind;
+                int version=association.Version;
+                if(target==null || !association.Stable)return;
+                confirming=true;
+                try {
+                    string device=kind=="iphone"?"아이폰":"아이패드";
+                    string message="이 화면을 사용하는 기기를 자동으로 확인할 수 없습니다.\n\n"+
+                        target.DeviceName+"  ·  "+target.Bounds.Width+" × "+target.Bounds.Height+
+                        "\n\nUSB로 연결한 "+device+"의 화면이 맞습니까?\n확인하면 이번 연결에서 MyDesk를 전체화면으로 엽니다.";
+                    if(MessageBox.Show(message,"MyDesk · USB 화면 확인",MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                    // The dialog runs a nested message loop. The user may have
+                    // replaced the cable, viewer or display while it was open.
+                    if(ending)return;
+                    CheckConnection();
+                    if(!association.Confirm(version,kind,target.DeviceName)) {
+                        tray.ShowBalloonTip(5000,"MyDesk","연결 상태가 바뀌었습니다. USB 화면을 다시 확인하세요.",ToolTipIcon.Warning);
+                        return;
+                    }
+                } finally {confirming=false;}
+            } else if(pendingScreen==null || pendingKind==null) {
+                tray.ShowBalloonTip(5000,"MyDesk · USB 연결 대기",
+                    "USB 기기와 spacedesk 확장 화면이 각각 한 대인지 확인하세요.",ToolTipIcon.Info);
+            }
+            connection.Resume();
+            CheckConnection();
+        }
+
         void CheckConnection()
         {
             if(ending)return;
@@ -141,20 +183,32 @@ namespace MyDesk
             string kind;
             bool paused;
             try {
-                kind=IpadDisplay.UsbEnabled()?IpadDisplay.UsbKind():null;
-                target=IpadDisplay.FindFor(kind);
+                bool enabled=IpadDisplay.UsbEnabled(),ambiguous=false;
+                kind=IpadDisplay.UsbKind();
+                target=IpadDisplay.Candidate(out ambiguous);
+                bool clone=enabled && target==null && DisplayTopology.IsSpacedeskClone();
+                association.Observe(kind,target==null?null:target.DeviceName,ambiguous&&!clone,clone,!enabled);
+                pendingScreen=target;
+                pendingKind=kind;
+                if(dashboard!=null)dashboard.OfferUsb(association.Stable&&kind!=null?target:null,kind,enabled);
                 paused=connection.Paused(kind);
-                if(clones.Observe(kind,target!=null,DisplayTopology.IsSpacedeskClone) && !paused) {
-                    bool requested=extend.Checked && IpadDisplay.UsbEnabled() &&
+                if(clones.Observe(kind,target!=null,()=>clone) && !paused) {
+                    bool requested=enabled && association.MayExtend && extend.Checked && IpadDisplay.UsbEnabled() &&
                         IpadDisplay.UsbKind()==kind && DisplayTopology.TryExtend();
                     if(!requested)tray.ShowBalloonTip(6000,"MyDesk",
                         "화면이 복제 중입니다. Win + P에서 확장을 선택하세요.",ToolTipIcon.Info);
                     // Wait for the real secondary screen, even after a successful request.
                 }
-            } catch(System.Security.SecurityException) { return; }
-              catch(UnauthorizedAccessException) { return; }
-              catch(IOException) { return; }
-              catch(EntryPointNotFoundException) { return; }
+            } catch(Exception ex) {
+                if(!(ex is System.Security.SecurityException || ex is UnauthorizedAccessException ||
+                    ex is IOException || ex is EntryPointNotFoundException))throw;
+                association.Reset();
+                pendingScreen=target=null;
+                pendingKind=kind=null;
+                paused=true;
+                if(dashboard!=null)dashboard.OfferUsb(null,null,false);
+            }
+            if(target!=null && !association.Allows(kind,target.DeviceName))target=null;
             string key=ConnectionState.Key(kind,target==null?null:target.DeviceName);
             if(connection.Update(key)) {
                 activeScreen=target;
@@ -177,12 +231,28 @@ namespace MyDesk
                     }
                 }
             }
+            // A rotation can resize the same display without reconnecting it.
+            // Refit before RefreshLayout can mistake a transient move for a manual one.
+            if(target!=null && key==connection.Active && activeScreen!=null && activeScreen.Bounds!=target.Bounds) {
+                activeScreen=target;
+                settle=4;
+            }
             if(dashboard!=null && key==connection.Active) {
                 if(settle>0 && target!=null) {
                     settle--;
                     dashboard.FitAutoScreen(target);
                 }
                 dashboard.RefreshLayout();
+            }
+            if(association.NeedsConfirmation && association.Stable && notified!=association.Version &&
+                !paused && !confirming) {
+                notified=association.Version;
+                tray.Text="MyDesk · USB 화면 확인 필요";
+                tray.ShowBalloonTip(8000,"MyDesk · USB 화면 확인 필요",
+                    "이 알림을 누르거나 MyDesk 메뉴에서 ‘USB 화면에 다시 열기’를 선택해 연결한 화면을 확인하세요.",ToolTipIcon.Info);
+            } else if(!association.NeedsConfirmation && notified!=-1) {
+                notified=-1;
+                if(target==null)tray.Text="MyDesk · iPhone·iPad USB 연결 대기";
             }
         }
 

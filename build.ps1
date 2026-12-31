@@ -25,7 +25,7 @@ function Read-UiText([string]$name) {
 }
 $page = (Read-UiText 'index.html').Replace('/* dashboard.css */',(Read-UiText 'dashboard.css')).Replace('/* icons.js */',(Read-UiText 'icons.js')).Replace('/* typography.js */',(Read-UiText 'typography.js')).Replace('/* dashboard.js */',(Read-UiText 'dashboard.js'))
 $page=$page.Replace('/* favorites.js */',(Read-UiText 'favorites.js'))
-foreach($asset in @('boards.css','board-model.js','boards.js')){
+foreach($asset in @('boards.css','board-model.js','boards.js','tools.css','tools.js')){
  $page=$page.Replace("/* $asset */",(Read-UiText $asset))
 }
 [IO.File]::WriteAllText((Join-Path $temporary 'dashboard.html'),$page,[Text.UTF8Encoding]::new($false))
@@ -66,8 +66,9 @@ $arguments = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepag
  '/reference:vendor\WebView2\Microsoft.Web.WebView2.Core.dll,vendor\WebView2\Microsoft.Web.WebView2.WinForms.dll',
  ('/lib:' + (Join-Path (Split-Path -Parent $compiler) 'WPF')),
  '/reference:UIAutomationClient.dll,UIAutomationTypes.dll,WindowsBase.dll',
- ('/out:' + (Join-Path $dest 'MyDesk.exe')),'Program.cs','DesktopSession.cs','IpadDisplay.cs','DisplayTopology.cs','CloneGuard.cs','DeviceLayouts.cs','Metrics.cs','Audio.cs','Controls.cs','Limits.cs',
- 'LiveQuota.cs','AgyQuota.cs','LivePreview.cs','VisibleTasks.cs','CodexThreads.cs','WorkBoard.cs','WirelessBridge.cs','PersonalActions.cs')
+ ('/out:' + (Join-Path $dest 'MyDesk.exe')),'Program.cs','DesktopSession.cs','IpadDisplay.cs','DisplayTopology.cs','PhoneOrientation.cs','CloneGuard.cs','DeviceLayouts.cs','Metrics.cs','Audio.cs','Controls.cs','Limits.cs',
+ 'LiveQuota.cs','AgyQuota.cs','LivePreview.cs','VisibleTasks.cs','CodexThreads.cs','WorkBoard.cs','WirelessBridge.cs','PersonalActions.cs',
+ 'DeskWindows.cs','DeskTools.cs','AiOverview.cs')
 & $compiler @arguments
 if($LASTEXITCODE -ne 0){throw 'MyDesk compilation failed'}
 Copy-Item -LiteralPath 'integrations\ClaudeStatus.ps1' -Destination $helpers -Force

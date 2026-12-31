@@ -36,6 +36,10 @@ namespace MyDesk
             try{return Load(home).Where(e=>!wireless||e.Shared).Select(e=>(object)new {id=e.Id,label=e.Label,kind=e.Kind}).ToArray();}
             catch{return new object[0];}
         }
+        internal static Entry[] SetEntries(string home,bool wireless)
+        {
+            return Load(home).Where(e=>e.Kind!="key"&&(!wireless||e.Shared)).ToArray();
+        }
         internal static bool Valid(Entry e)
         {
             string s=e.Target;

@@ -1,6 +1,6 @@
 # MacBook에서 MyDesk 사용하기
 
-0.4.3의 무선 화면 편집기는 A·B·C별 프로필과 기기별 저장을 지원합니다. 관리 화면에 **Mac 맞춤판**이 표시되면 아래의 Mac 홈도 사용할 수 있습니다. [무선 시작 안내](WIRELESS.md)에서 등록 방법을 확인하세요.
+0.5.4의 무선 화면 편집기는 A·B·C별 프로필과 기기별 저장을 지원합니다. 관리 화면에 **Mac 맞춤판**이 표시되면 아래의 Mac 홈도 사용할 수 있습니다. [무선 시작 안내](WIRELESS.md)에서 등록 방법을 확인하세요.
 
 MacBook에서는 [무선 시작 안내](WIRELESS.md)에 따라 Apple Silicon 또는 Intel용 ZIP을 풀고 `MyDesk Wireless.command`를 엽니다. 같은 Wi-Fi에 연결한 iPhone과 iPad에서 Safari로 등록하면 두 기기를 함께 쓸 수 있습니다. 별도의 화면 확장 드라이버가 필요하지 않습니다.
 

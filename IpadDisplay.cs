@@ -118,8 +118,15 @@ namespace MyDesk
 
         internal static bool UsbEnabled()
         {
-            using(var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\datronicsoft\spacedesk\Service"))
-                return key!=null && Object.Equals(key.GetValue("IosUsbControlEnabled"),1);
+            try {
+                using(var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\datronicsoft\spacedesk\Service"))
+                    return key!=null && Object.Equals(key.GetValue("IosUsbControlEnabled"),1);
+            } catch(System.Security.SecurityException) {}
+              catch(UnauthorizedAccessException) {}
+              catch(System.IO.IOException) {}
+            // Device enumeration and explicit screen selection still work.
+            // Leave automatic extension and Windows rotation disabled.
+            return false;
         }
 
         static IEnumerable<string> Adapters()
@@ -146,12 +153,84 @@ namespace MyDesk
 
         internal static Screen FindFor(string kind)
         {
-            if(kind==null || SystemInformation.MonitorCount<2)return null;
+            bool ambiguous;
+            return kind==null ? null : Candidate(out ambiguous);
+        }
+
+        internal static readonly UsbAssociation Association=new UsbAssociation();
+
+        // Observe even before an iOS cable is present. An already active
+        // spacedesk viewer may belong to a completely different device.
+        internal static Screen Candidate(out bool ambiguous)
+        {
             var names=Adapters().ToArray();
-            if(names.Length!=1)return null;
+            ambiguous=names.Length!=0;
+            if(names.Length!=1 || SystemInformation.MonitorCount<2)return null;
             var screens=Screen.AllScreens.Where(s=>!s.Primary).ToArray();
             var target=SelectTarget(names,screens.Select(s=>s.DeviceName).ToArray(),true,true);
+            ambiguous=target==null;
             return screens.FirstOrDefault(s=>s.DeviceName==target);
+        }
+    }
+
+    // USB enumeration and a display adapter do not identify each other.
+    // Correlate arrival only for an unambiguous new connection. Keep no
+    // device identifier or approval on disk. A tray confirmation is tied to
+    // the exact observation, even if a display number disappears and returns.
+    internal sealed class UsbAssociation
+    {
+        string kind,screen,approvedViewer;
+        bool sampled,hadViewer,restricted,ambiguous,clone,manualOnly,confirmed;
+        internal int Version {get;private set;}
+        internal bool Stable {get;private set;}
+        internal bool NeedsConfirmation {get{return kind!=null && screen!=null && restricted;}}
+        internal bool MayExtend {get{return kind!=null && clone && !restricted;}}
+
+        internal void Reset()
+        {
+            sampled=hadViewer=restricted=ambiguous=clone=Stable=manualOnly=confirmed=false;
+            kind=screen=approvedViewer=null;
+            Version++;
+        }
+
+        internal void Observe(string usb,string viewer,bool uncertain,bool mirrored,bool requireConfirmation=false)
+        {
+            if(uncertain || mirrored)viewer=null;
+            Stable=sampled && kind==usb && viewer==screen && ambiguous==uncertain && clone==mirrored &&
+                manualOnly==requireConfirmation;
+            if(!Stable){Version++;confirmed=false;}
+            manualOnly=requireConfirmation;
+            bool present=viewer!=null || uncertain || mirrored;
+            if(usb==null){restricted=false;approvedViewer=null;}
+            else if(kind!=usb) {
+                // First poll with both already attached lacks an arrival order.
+                // After a clean baseline the cable and viewer may arrive together.
+                approvedViewer=null;
+                restricted=present && (!sampled || hadViewer);
+            } else if(approvedViewer!=null && viewer!=null && viewer!=approvedViewer)restricted=true;
+            if(usb!=null && uncertain)restricted=true;
+            if(manualOnly && usb!=null && present && !confirmed)restricted=true;
+            kind=usb;
+            screen=viewer;
+            ambiguous=uncertain;
+            clone=mirrored;
+            hadViewer=present;
+            sampled=true;
+            if(Allows(kind,screen))approvedViewer=screen;
+        }
+
+        internal bool Allows(string usb,string viewer)
+        {
+            return !restricted && usb!=null && usb==kind && viewer!=null && viewer==screen;
+        }
+
+        internal bool Confirm(int version,string usb,string viewer)
+        {
+            if(!Stable || !NeedsConfirmation || version!=Version || kind!=usb || screen!=viewer)return false;
+            restricted=false;
+            confirmed=true;
+            approvedViewer=viewer;
+            return true;
         }
     }
 

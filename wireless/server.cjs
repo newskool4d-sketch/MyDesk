@@ -1,16 +1,30 @@
 'use strict';
 const http=require('node:http'),https=require('node:https'),path=require('node:path'),fs=require('node:fs');
 const {randomInt}=require('node:crypto');
+const {gzipSync}=require('node:zlib');
 const qr=require('qrcode-generator');
-const {createStore,identity,interfaces,interfaceName,startupAddress,secret,deviceKinds,lifetime}=require('./store.cjs');
+const {createStore,identity,interfaces,networkChoices,interfaceName,startupAddress,secret,deviceKinds,lifetime}=require('./store.cjs');
 
 const model=require('../ui/board-model.js');
-const common=['icons.js','typography.js','favorites.js','board-model.js','boards.js','boards.css'];
+const common=['icons.js','typography.js','favorites.js','board-model.js','boards.js','boards.css','tools.js','tools.css'];
 const clientFiles=['deck.html','deck.js','deck.css',...common,'mark.svg'];
 const adminFiles=['admin.html','admin.js','admin.css','mark.svg'];
 const media={js:'text/javascript',css:'text/css',html:'text/html',svg:'image/svg+xml'};
 const bad=status=>{throw Object.assign(Error('request rejected'),{status})};
 const now=()=>Date.now();
+// No remote paths, key combinations, window titles, or text entry from the request.
+function toolRequest(op,args){
+    if(!args||typeof args!=='object'||Array.isArray(args))return false;
+    const n=Object.keys(args).length;
+    const id=s=>typeof s==='string'&&/^[0-9a-f]{32}$/.test(s);
+    if(['catalog','windows','ai'].includes(op))return n===0;
+    if(!id(args.id))return false;
+    if(op==='run')return n===1;
+    if(n!==2)return false;
+    if(op==='window')return ['focus','minimize','maximize','restore','left','right','nextMonitor'].includes(args.action);
+    if(op==='number')return typeof args.key==='string'&&/^(?:[0-9]|00|000|dot|plus|minus|mul|div|back|enter|tab|left|right|up|down|percent)$/.test(args.key);
+    return op==='insert'&&id(args.phrase);
+}
 const noCache={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
     'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY',
     'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
@@ -22,13 +36,34 @@ function serve(server,address,port){
     });
 }
 function terminate(server){if(server){server.close();server.closeAllConnections()}}
-function makeHandler(local,origin,dispatch,macAccess){
-    const allowed=local?adminFiles:macAccess?[...clientFiles,'mac.html','mac.js','mac.css']:clientFiles;
+function loadAssets(local,mac=false){
+    const allowed=local?adminFiles:mac?[...clientFiles,'mac.html','mac.js','mac.css']:clientFiles;
     const assets=new Map();
     for(const file of allowed){
         const filename=common.includes(file)?path.join(__dirname,'..','ui',file):path.join(__dirname,'public',file);
         assets.set('/'+file,{type:media[file.split('.').pop()],data:fs.readFileSync(filename)});
     }
+    if(!local){
+        // Keep the shared USB sources unchanged. Prepare the two mobile bundles once per listener.
+        const group=(ext,files,separator,prefix='')=>{
+            const data=Buffer.from(prefix+files.map(f=>assets.get('/'+f).data.toString('utf8')).join(separator));
+            assets.set('/client.'+ext,{type:media[ext],data});
+        };
+        group('css',['deck.css','boards.css','tools.css'],'\n');
+        group('js',[...common.filter(f=>f.endsWith('.js')),'deck.js'],'\n;\n',"'use strict';\n");
+    }
+    // Compression is restricted to static, non-secret files. Never compress QR keys or API data.
+    for(const asset of assets.values())if(asset.data.length>=512)asset.gzip=gzipSync(asset.data,{level:5});
+    return assets;
+}
+function acceptsGzip(header){
+    return (header||'').split(',').some(part=>{
+        const match=/^\s*gzip\s*(?:;\s*q\s*=\s*(\d(?:\.\d{0,3})?))?\s*$/i.exec(part);
+        return match&&(!match[1]||Number(match[1])>0);
+    });
+}
+function makeHandler(local,origin,dispatch,onPage,macAccess){
+    const assets=loadAssets(local,!!macAccess);
     const rates=new Map();
     return async(req,res)=>{
         const reply=(code,data)=>{
@@ -47,10 +82,15 @@ function makeHandler(local,origin,dispatch,macAccess){
                     res.end(image.data);return;
                 }
                 if(!mac&&req.url.startsWith('/mac.'))bad(404);
-                const asset=assets.get(req.url==='/'?(mac?'/mac.html':'/'+allowed[0]):req.url);
+                const page=req.url==='/'||req.url==='/deck.html';
+                const asset=assets.get(req.url==='/'?(local?'/admin.html':mac?'/mac.html':'/deck.html'):req.url);
                 if(!asset)bad(404);
-                res.writeHead(200,{...noCache,'Content-Type':asset.type+';charset=utf-8'});
-                res.end(asset.data);return;
+                if(page)onPage?.();
+                const gzip=asset.gzip&&acceptsGzip(req.headers['accept-encoding']);
+                const data=gzip?asset.gzip:asset.data;
+                res.writeHead(200,{...noCache,'Content-Type':asset.type+';charset=utf-8','Vary':'Accept-Encoding',
+                    'Content-Length':data.length,...(gzip?{'Content-Encoding':'gzip'}:{})});
+                res.end(data);return;
             }
             if(req.method!=='POST'||!/^\/api\/[a-z]+$/.test(req.url))bad(405);
             if(req.headers.origin!==base||req.headers['content-type']!=='application/json'||
@@ -82,7 +122,7 @@ function invite(address){
     const key=secret(),manual=secret().slice(0,12);
     const link=address+'/#'+key;
     const code=qr(0,'M');code.addData(link);code.make();
-    return {key,manual,expires:now()+120000,svg:code.createSvgTag(5,20)};
+    return {key,manual,expires:now()+120000,svg:code.createSvgTag(5,20),stage:'waiting'};
 }
 async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=interfaces,network=interfaceName,onExit=()=>{}}){
     const store=createStore(dir),adminKey=secret(),seen=new Map();
@@ -91,15 +131,29 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
     let startup=catalog?store.getStartup():null;
     let startupState=startup?.invalid?'invalid':'idle';
     let panel='',lan=null,pair=null,pending=null,busy=false,closed=false,usage=false;
+    // Short, read-only waits. Stop waiting on disconnect, timeout or a change to this invitation.
+    const waiters=new Set();
+    function wake(){for(const done of waiters)done()}
+    function waitForChange(res,ms){
+        if(res.destroyed)return;
+        return new Promise(resolve=>{
+            function done(){clearTimeout(timer);res.off('close',done);waiters.delete(done);resolve()}
+            const timer=setTimeout(done,ms);
+            waiters.add(done);res.once('close',done);
+        });
+    }
+    function pageRequested(){
+        if(pair?.stage==='waiting'){pair.stage='page';wake()}
+    }
     function expire(){
-        if(pair&&pair.expires<=now())pair=null;
-        if(pending&&pending.expires<=now())pending=null;
+        if(pair&&pair.expires<=now()){pair=null;wake()}
+        if(pending&&pending.expires<=now()){pending=null;wake()}
     }
     function stop(){
         const old=lan;
         lan=null;pair=null;pending=null;seen.clear();usage=false;
         startupState='idle';
-        terminate(old?.server);
+        wake();terminate(old?.server);
     }
     function available(address,adapterName){
         return addresses().includes(address)&&(!adapterName||network(address)===adapterName);
@@ -112,7 +166,7 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
         try{
             const {key,cert,fingerprint}=identity(dir,address);
             server=limitConnections(https.createServer({...options,key,cert,minVersion:'TLSv1.2'},
-                makeHandler(false,()=>lan?.url,mobile,catalog?(req=>store.find(cookie(req))?catalog:null):null)));
+                makeHandler(false,()=>lan?.url,mobile,pageRequested,catalog?(req=>store.find(cookie(req))?catalog:null):null)));
             const bound=await serve(server,address,port);
             if(port===0)port=bound;
             if(closed||!available(address,adapterName))bad(409);
@@ -140,10 +194,12 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
     }
     function status(){
         expire();
-        return {platform:adapter.name,addresses:addresses(),url:lan?.url,fingerprint:lan?.fingerprint,usage,macApps:catalog?.options(),
+        const choices=addresses===interfaces?networkChoices():addresses().map(address=>({address}));
+        return {platform:adapter.name,addresses:choices.map(c=>c.address),names:choices.map(c=>c.name||''),
+            url:lan?.url,fingerprint:lan?.fingerprint,usage,macApps:catalog?.options(),
             startup:startup?{enabled:startup.enabled,usage:startup.usage,state:startupState}:undefined,
-            qr:pair?.svg,manual:pair?.manual,expires:pair?.expires,
-            pending:pending?{kind:pending.kind,expires:pending.expires}:null,
+            qr:pair?.svg,manual:pair?.manual,expires:pair?.expires,stage:pair?.stage,
+            pending:pending?{kind:pending.kind,expires:pending.expires,approved:!!pending.approved}:null,archives:store.archives(),
             devices:store.list().map(d=>({...d,online:(seen.get(d.id)||0)>now()-9000}))};
     }
     function cookie(req){
@@ -156,27 +212,49 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
             if(!pair||!deviceKinds.includes(b.kind)||typeof b.key!=='string'||(b.key!==pair.key&&b.key!==pair.manual))bad(403);
             pair=null;
             pending={kind:b.kind,code:String(randomInt(100000,1000000)),expires:now()+120000,claim:secret(),attempts:0};
+            wake();
             return {claim:pending.claim,code:pending.code};
+        }
+        if(op==='approval'){
+            const ticket=pending;
+            if(!ticket||ticket.claim!==b.claim)bad(410);
+            if(!ticket.approved)await waitForChange(res,Math.min(4000,ticket.expires-now()));
+            expire();
+            if(pending!==ticket)bad(410);
+            // Only a separate, explicit claim can set a cookie or create a registration.
+            return {waiting:!ticket.approved};
         }
         if(op==='claim'){
             if(!pending||pending.claim!==b.claim)bad(410);
             if(!pending.approved)return {waiting:true};
             const token=secret();
-            store.add(pending.kind,token);pending=null;
+            store.add(pending.kind,token,pending.restoreId);pending=null;wake();
             res.setHeader('Set-Cookie','__Host-mydesk='+token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+lifetime/1000);
             return {waiting:false};
         }
         const device=store.find(cookie(req));
+        if(pair&&op==='state'&&b.link===true&&['waiting','page'].includes(pair.stage)){
+            pair.stage=device?'registered':'register';wake();
+        }
         if(!device)bad(401);
         const {id,kind}=device;
         seen.set(id,now());
+        if(op==='tools'){
+            if(adapter.name!=='Windows'||!adapter.tools||Object.keys(b).length!==2||!toolRequest(b.op,b.args))bad(400);
+            const result=await adapter.tools(b.op,b.args);
+            if(!store.find(cookie(req)))bad(401);
+            return result;
+        }
         if(op==='state'){
-            const snapshot=await adapter.snapshot(usage);
+            let snapshot;
+            try{snapshot=await adapter.snapshot(usage,b.initial===true)}catch{snapshot=null}
             const current=store.find(cookie(req));
             if(!current)bad(401);
+            if(!snapshot)bad(503);
             return {platform:adapter.name,kind,mode:current.mode,theme:current.theme,size:current.size,face:current.face,
                 mac:catalog?{available:catalog.ids(),preferences:current.mac||{}}:undefined,
-                favorites:current.favorites||[],boards:current.boards||{},usage,...snapshot,quotas:usage?snapshot.quotas:{}};
+                favorites:current.favorites||[],boards:current.boards||{},revisions:current.revisions||{},usage,...snapshot,
+                quotas:usage?snapshot.quotas:{}};
         }
         if(op==='macprefs'){
             if(!store.setMac(device,b,catalog))bad(400);
@@ -191,16 +269,16 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
                 if(group!=='media'||!model.media.includes(item))return false;
                 return ['quieter','louder'].includes(item)?adapter.accepts('volume',50):adapter.accepts(item);
             };
-            if(!store.setBoard(device,b.mode,b.board,available))bad(400);
-            return {ok:true};
+            if(!store.setBoard(device,b.mode,b.board,available,b.revision))bad(400);
+            return {ok:true,revision:(b.revision??0)+1};
         }
         if(op==='favorites'){
-            if(!store.setFavorites(device,b.ids,adapter.isApp))bad(400);
-            return {ok:true};
+            if(!store.setFavorites(device,b.ids,adapter.isApp,b.revision))bad(400);
+            return {ok:true,revision:(b.revision??0)+1};
         }
         if(op==='layout'){
-            if(!store.setLayout(device,b.mode,b.theme,b.size,b.face))bad(400);
-            return {ok:true};
+            if(!store.setLayout(device,b.mode,b.theme,b.size,b.face,b.revision))bad(400);
+            return {ok:true,revision:(b.revision??0)+1};
         }
         if(op==='action'){
             if(Object.keys(b).some(k=>k!=='id'&&k!=='value')||typeof b.id!=='string'||b.id.length>40||!adapter.accepts(b.id,b.value))bad(400);
@@ -218,9 +296,12 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
         }
         bad(404);
     }
-    async function control(op,b,req){
+    async function control(op,b,req,res){
         if(req.headers.authorization!=='Bearer '+adminKey)bad(403);
-        if(op==='status')return status();
+        if(op==='status'){
+            if(pair&&b.watch===pair.expires&&b.stage===pair.stage)await waitForChange(res,1200);
+            return status();
+        }
         if(busy)bad(409);
         expire();
         switch(op){
@@ -251,14 +332,21 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
         case 'cancel':pending=null;pair=null;break;
         case 'approve':
             if(!pending||pending.approved)bad(410);
-            if(pending.code!==b.code){if(++pending.attempts>=5)pending=null;bad(403)}
+            if(pending.code!==b.code){if(++pending.attempts>=5){pending=null;wake()}bad(403)}
+            if(b.restoreId!==undefined){
+                if(!store.archived(b.restoreId,pending.kind))bad(409);
+                pending.restoreId=b.restoreId;
+            }
             pending.approved=true;break;
-        case 'revoke':store.revoke(b.id);seen.delete(b.id);break;
+        case 'revoke':
+            if(pending?.approved&&pending.restoreId===b.id)bad(409);
+            store.revoke(b.id);seen.delete(b.id);break;
         case 'usage':if(!lan||typeof b.enabled!=='boolean')bad(400);usage=b.enabled;break;
         case 'stop':stop();break;
         case 'exit':setTimeout(()=>{close();onExit()},120);return {exiting:true};
         default:bad(404);
         }
+        if(['invite','cancel','approve'].includes(op))wake();
         return status();
     }
     const admin=limitConnections(http.createServer(options,makeHandler(true,()=>panel,control)));
@@ -274,4 +362,4 @@ async function createHost({dir,adapter,adminPort=47832,port=47831,addresses=inte
     function close(){if(closed)return;closed=true;clearInterval(networkTimer);stop();terminate(admin);adapter.close()}
     return {managerURL:panel+'/#'+adminKey,onLaunch,close};
 }
-module.exports={createHost};
+module.exports={createHost,loadAssets};

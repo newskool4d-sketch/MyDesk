@@ -705,7 +705,9 @@ MyDeskText.onChange(async()=>{
     m.generation++;m.saving=true;
     try{
         const {mode,theme}=m.data;
-        await api('layout',{mode,theme,size:MyDeskText.size,face:MyDeskText.face});
+        const {revision}=await api('layout',{mode,theme,size:MyDeskText.size,face:MyDeskText.face,
+            revision:m.data.revisions?.layout??0});
+        m.data.revisions={...m.data.revisions,layout:revision};
         m.data.size=MyDeskText.size;m.data.face=MyDeskText.face;
     }catch{
         MyDeskText.apply(m.data.size,m.data.face);

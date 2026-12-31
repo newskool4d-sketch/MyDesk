@@ -1,0 +1,114 @@
+/* Shared by the embedded USB dashboard and the paired mobile browser. */
+#mdTools{
+  --tw:100vw;--th:100dvh;--tz:var(--ui-scale,1);
+  --tc:var(--accent,var(--blue));--ts:var(--paper,var(--p));--tt:var(--well,var(--base));
+  --tl:var(--edge,var(--line));--te:#b72c3e;
+  zoom:var(--tz);box-sizing:border-box;color:var(--ink);background:var(--ts);
+  width:min(760px,calc(var(--tw) / var(--tz) - 16px));
+  height:min(740px,calc(var(--th) / var(--tz) - 16px));max-width:none;max-height:none;
+  padding:0;border:1px solid var(--tl);border-radius:21px;overflow:hidden;
+  font:inherit;line-height:1.42;letter-spacing:-.02em;word-break:keep-all;
+  box-shadow:0 20px 70px #050f2738;container-type:inline-size
+}
+html[data-theme=dark] #mdTools{--te:#ff9b9b}
+html[data-turn] #mdTools{--tw:100dvh;--th:100vw}
+#mdTools[open]{display:flex;flex-direction:column}
+#mdTools::backdrop{background:rgba(6,15,37,.56)}
+#mdTools[data-wireless=true]{
+  padding:max(0px,env(safe-area-inset-top) - 8px) max(0px,env(safe-area-inset-right) - 8px)
+    max(0px,env(safe-area-inset-bottom) - 8px) max(0px,env(safe-area-inset-left) - 8px)
+}
+#mdTools [hidden]{display:none!important}
+#mdTools :is(button,input,select){font:inherit;margin:0;min-height:44px;min-width:0;letter-spacing:inherit;color:inherit}
+#mdTools button{
+  display:inline-flex;align-items:center;justify-content:center;flex:none;white-space:normal;
+  padding:5px 12px;gap:4px;border-radius:12px;background:var(--tt);border:1px solid transparent;
+  font-size:14px;font-weight:650;line-height:1.25;touch-action:manipulation;cursor:pointer
+}
+#mdTools button:disabled{opacity:.45;cursor:default}
+#mdTools button:active{transform:none;filter:brightness(.9)}
+#mdTools :focus-visible{outline:2px solid var(--tc);outline-offset:-3px}
+#mdTools :is(button.mdStrong,[aria-pressed=true]:not([data-page])){background:#315de0;color:#fff}
+#mdTools .mdDanger,#mdTools .mdError{color:var(--te)}
+#mdTools .mdSoft{background:none;color:var(--tc)}
+#mdTools .mdHead,#mdTools .mdRow{display:flex;align-items:center;gap:8px;min-width:0}
+#mdTools .mdHead{padding:6px 12px;justify-content:space-between}
+#mdTools :is(h2,h3,p){margin:0;padding:0;line-height:1.4;overflow-wrap:anywhere}
+#mdTools h2{font-size:18px;font-weight:750;flex:1}
+#mdTools h3{font-size:16px}
+#mdTools :is(p,small,.mdNote){font-size:13px;color:var(--mut);line-height:1.45}
+#mdTools .mdPages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin:0 12px;padding:4px;background:var(--tt);border-radius:14px}
+#mdTools [data-page]{background:transparent;padding:3px;font-size:14px;color:var(--mut);min-height:44px}
+#mdTools [data-page][aria-pressed=true]{color:var(--tc);background:var(--ts);box-shadow:0 1px 4px #08163d14}
+#mdTools .mdBody{overflow:auto;min-height:0;flex:1;padding:14px;overscroll-behavior:contain}
+#mdTools .mdStack{display:flex;flex-direction:column;gap:12px}
+#mdTools .mdRow{flex-wrap:wrap}
+#mdTools .mdSpread{justify-content:space-between}
+#mdTools .mdFlex{flex:1;min-width:0;overflow-wrap:anywhere}
+#mdTools .mdStatus{padding:8px 14px;border-top:1px solid var(--tl);font-size:13px;overflow-wrap:anywhere}
+#mdTools .mdStatus:empty{display:none}
+#mdTools .mdCard{display:grid;gap:10px;border:1px solid var(--tl);border-radius:15px;padding:13px;background:var(--ts);min-width:0;overflow-wrap:anywhere}
+#mdTools .mdCard :is(p,b){overflow-wrap:anywhere;white-space:pre-wrap}
+#mdTools .mdBadge{font-size:12px;background:var(--tt);color:var(--tc);padding:4px 8px;border-radius:10px}
+#mdTools .mdList{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr))}
+#mdTools label{display:grid;gap:6px;min-width:0;font-size:14px;font-weight:600}
+#mdTools label.mdPicker{grid-template-columns:minmax(0,1fr)}
+#mdTools .mdPicker select{text-overflow:ellipsis}
+#mdTools label.mdCheck{display:flex;align-items:center;min-height:44px;gap:8px}
+#mdTools input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--tc)}
+#mdTools :is(input:not([type=checkbox]),select){
+  box-sizing:border-box;border-radius:11px;padding:8px 10px;border:1px solid var(--tl);width:100%;
+  background:var(--tt);font-size:16px;font-weight:500;cursor:auto
+}
+#mdTools .mdSteps{display:grid;grid-template-columns:minmax(0,1fr) minmax(112px,32%) 46px;align-items:center;gap:6px}
+#mdTools .mdSteps button{padding-inline:2px}
+#mdTools .mdGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+#mdTools .mdGrid button{min-height:58px;font-size:16px}
+#mdTools .mdCounts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#mdTools .mdCount{display:grid;gap:3px;text-align:center;padding:8px 1px;border-radius:10px;background:var(--tt)}
+#mdTools .mdCount small{font-size:12px}
+#mdTools .mdCount strong{font-size:20px;font-variant-numeric:tabular-nums}
+#mdTools .mdCount.mdAttention{color:var(--tc);box-shadow:inset 0 0 0 1px var(--tc)}
+#mdTools .mdKeys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+#mdTools .mdKeys button{font-size:19px;min-height:50px;padding:3px;font-variant-numeric:tabular-nums}
+#mdTools .mdKeys button.mdOp{color:var(--tc);font-size:16px}
+#mdTools .mdKeys button.mdStrong{color:white}
+#mdTools .mdTokens{display:flex;flex-wrap:wrap;gap:5px}
+#mdTools .mdTokens button{padding:3px 8px;min-width:44px}
+@container (max-width:490px){
+  #mdTools .mdPages{margin-inline:7px;gap:1px}
+  #mdTools [data-page]{font-size:12px;letter-spacing:-.04em;padding:1px}
+  #mdTools .mdHead{gap:4px;padding:4px 8px}
+  #mdTools .mdHead button{font-size:13px;padding:4px 8px}
+  #mdTools h2{font-size:16px}
+  #mdTools .mdBody{padding:10px}
+  #mdTools .mdCard{padding:10px}
+  #mdTools .mdCount small{font-size:11px}
+}
+@container (min-width:580px){
+  #mdTools .mdAI{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+  #mdTools .mdAI .mdCard{padding:9px;gap:5px;position:relative}
+  #mdTools .mdAI .mdRow{gap:4px}
+  #mdTools .mdAI h3{font-size:15px}
+  #mdTools .mdAI .mdRow small{font-size:11px}
+  #mdTools .mdAI .mdCard:has([data-work-id]){padding-bottom:55px}
+  #mdTools .mdAI [data-work-id]{position:absolute;left:9px;right:9px;bottom:6px;background:var(--tt)}
+  #mdTools .mdCounts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #mdTools .mdCount{padding:4px;gap:0}
+  #mdTools .mdCount strong{font-size:17px;line-height:1.2}
+  #mdTools .mdCount small{font-size:11px}
+  #mdTools .mdGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #mdTools .mdKeys{grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+  #mdTools .mdKeys [data-key="000"]{grid-column:6;grid-row:1}
+  #mdTools .mdKeys [data-key=enter]{grid-column:5/8;grid-row:4}
+  #mdTools .mdKeys [data-key=tab]{grid-column:5/7;grid-row:3}
+  #mdTools .mdKeys [data-key=up]{grid-column:7;grid-row:1}
+  #mdTools .mdKeys [data-key=left]{grid-column:6;grid-row:2}
+  #mdTools .mdKeys [data-key=right]{grid-column:7;grid-row:2}
+  #mdTools .mdKeys [data-key=down]{grid-column:7;grid-row:3}
+  #mdTools .mdKeys button{min-height:44px}
+  #mdTools label.mdPicker{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px}
+  #mdTools .mdHead{padding:3px 14px}
+  #mdTools .mdBody{padding-block:6px}
+  #mdTools .mdStack{gap:8px}
+}

@@ -85,7 +85,9 @@ const MyDeskBoards=(()=>{
     }
     let editor=null,live=null,sequence=false;
     function close(){
-        editor?.close();editor=null;live?.root.replaceChildren();live=null;
+        const saved=editor?.open?editor.snapshot():null;
+        editor?.close();editor?.remove();editor=null;live?.root.replaceChildren();live=null;
+        return saved;
     }
     function refresh(){if(live)update(live.grid,live.page,live.opts)}
     function mount(root,opts){
@@ -101,7 +103,7 @@ const MyDeskBoards=(()=>{
         select.onchange=async()=>{
             select.disabled=true;
             try{await opts.save({...board,active:Number(select.value)})}
-            catch{select.value=String(board.active);opts.notify('프로필을 전환하지 못했습니다.')}
+            catch(error){select.value=String(board.active);opts.notify(error?.status===409?'다른 창에서 프로필을 변경했습니다.':'프로필을 전환하지 못했습니다.')}
             finally{select.disabled=false}
         };
         root.querySelector('.bdEdit').onclick=()=>open(opts);
@@ -122,11 +124,15 @@ const MyDeskBoards=(()=>{
             const tile=page.items[b.dataset.index];
             if(tile.id!=='macro'){opts.run(tile.id);return}
             sequence=true;b.setAttribute('aria-busy','true');
+            const context={};
             try{
                 for(const [i,id] of tile.steps.entries()){
                     if(i)await new Promise(resolve=>setTimeout(resolve,480));
                     if(live!==session||editor||document.hidden)break;
-                    if(await opts.run(id,true)===false){opts.notify('연속 실행을 중지했습니다.');break}
+                    if(await opts.run(id,true,context)===false){
+                        if(live===session)opts.notify('연속 실행을 중지했습니다.');
+                        break;
+                    }
                 }
             }finally{sequence=false;b.removeAttribute('aria-busy')}
         };
@@ -144,19 +150,21 @@ const MyDeskBoards=(()=>{
         else ids=mode==='B'?apps.slice(0,12):mode==='C'?[...widgets,'widget:gpu',...apps.slice(0,3)]:[...widgets.slice(0,2),'widget:time',...apps.slice(0,6),'media:quieter','media:mute','media:louder'];
         return ids.filter(id=>entries.has(id)).map((id,i)=>M.make(id,0,id.startsWith('widget:')?i%3+1:0));
     }
-    function open(opts,initial=0){
+    function open(opts,initial=0,resume){
         if(editor)return;
         const {entries,mode}=opts;
-        const draft=JSON.parse(JSON.stringify(read(opts.board,entries)));
-        let index=initial,busy=false;
+        const draft=resume?.draft??JSON.parse(JSON.stringify(read(opts.board,entries)));
+        let index=resume?.index??initial,busy=false;
         const page=()=>draft.pages[draft.active];
         function create(template,title){
             draft.active=draft.pages.length;
             draft.pages.push({name:title||'내 화면 '+(draft.active+1),cols:0,items:seed(opts,template)});
             index=0;
         }
-        if(!draft.pages.length)create('base');
+        if(!resume&&!draft.pages.length)create('base');
+        const original=resume?.original??JSON.stringify(draft);
         const modal=editor=node('dialog','bdEditor');modal.setAttribute('aria-labelledby','bdTitle');
+        modal.snapshot=()=>JSON.stringify(draft)===original?null:{draft,index,original};
         modal.innerHTML=
             '<div class="bdHead"><h2 id="bdTitle">'+mode+'형 화면 편집</h2><div role="status"></div>'+
             '<button data-op="cancel">취소</button><button data-op="save">저장</button></div>'+
@@ -270,7 +278,11 @@ const MyDeskBoards=(()=>{
         };
         grid.onpointermove=e=>{
             if(!drag||e.pointerId!==drag.id)return;
-            const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+            // Pointer and hit-test coordinates are in the original stream.
+            // Translate drag distance and scroll edges to the editor's axes.
+            const turn=Number(document.documentElement.dataset.turn)||0;
+            const x=e.clientX-drag.x,y=e.clientY-drag.y;
+            const dx=turn?turn*y:x,dy=turn?-turn*x:y;
             if(!drag.active&&Math.hypot(dx,dy)<7)return;
             if(!drag.active&&e.pointerType==='touch'&&e.timeStamp-drag.start<190&&
                 Math.abs(dy)>Math.abs(dx)&&grid.scrollHeight>grid.clientHeight)drag.scrollOnly=true;
@@ -279,8 +291,9 @@ const MyDeskBoards=(()=>{
             const b=drag.b;
             b.classList.add('bdHeld');
             const box=grid.getBoundingClientRect();
-            if(e.clientY<box.top+24)grid.scrollTop-=12;
-            if(e.clientY>box.bottom-24)grid.scrollTop+=12;
+            const top=turn===1?box.right-e.clientX:turn===-1?e.clientX-box.left:e.clientY-box.top;
+            if(top<24)grid.scrollTop-=12;
+            if(top>(turn?box.width:box.height)-24)grid.scrollTop+=12;
             b.style.transform='translate('+dx+'px,'+(dy+grid.scrollTop-drag.scroll)+'px) scale(.96)';
             drag.over?.removeAttribute('data-over');
             const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-index]');
@@ -324,7 +337,10 @@ const MyDeskBoards=(()=>{
                     }
                     busy=true;q('.bdBody').inert=true;b.disabled=true;info.textContent='저장 중';
                     try{await opts.save(draft);modal.close()}
-                    catch{busy=false;q('.bdBody').inert=false;b.disabled=false;info.textContent='저장 실패 · 연결 확인'}
+                    catch(error){
+                        busy=false;q('.bdBody').inert=false;b.disabled=false;
+                        info.textContent=error?.status===409?'다른 창에서 변경됨 · 초안 유지':'저장 실패 · 다시 시도하세요';
+                    }
                     return;
                 case 'default':draft.active=-1;index=0;break;
                 case 'copy':{
@@ -351,6 +367,7 @@ const MyDeskBoards=(()=>{
             render(true);
         };
         render();modal.showModal();
+        if(resume)info.textContent='초안을 복원했습니다.';
     }
     return {mount,refresh,open,close,catalog,get editing(){return !!editor},get active(){return !!live}};
 })();

@@ -3,14 +3,12 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="MyDesk">
 <meta name="theme-color" content="#101827"><title>MyDesk</title>
-<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/deck.css">
-<link rel="stylesheet" href="/boards.css">
-<script defer src="/icons.js"></script><script defer src="/typography.js"></script><script defer src="/favorites.js"></script>
-<script defer src="/board-model.js"></script><script defer src="/boards.js"></script><script defer src="/deck.js"></script></head>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/client.css">
+<script defer src="/client.js"></script></head>
 <body>
 <main id="pairing">
 <section id="card"><img src="/mark.svg" width="46" alt=""><h1>MyDesk</h1>
-<p id="hint" role="status">컴퓨터에 연결하고 있습니다.</p>
+<p id="hint" role="status">PC에서 화면을 불러오고 있습니다. 이 상태가 계속되면 QR을 다시 열어 주세요.</p>
 <form id="register" hidden autocomplete="off">
 <div id="types"><button data-kind="iphone" type="button">iPhone</button><button data-kind="ipad" type="button">iPad</button></div>
 <label id="keyLabel">컴퓨터에 표시된 등록 키<input id="key" maxlength="12" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="12자리 등록 키"></label>

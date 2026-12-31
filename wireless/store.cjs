@@ -21,8 +21,24 @@ function read(file,fallback){
 function privateAddress(ip){
     return typeof ip==='string'&&require('node:net').isIPv4(ip)&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 }
+function networkChoices(adapters=os.networkInterfaces()){
+    const choices=[];
+    for(const [name,entries] of Object.entries(adapters)){
+        const virtual=/vEthernet|virtual|vmware|vbox|hyper-v|wi-?fi direct|tailscale|zerotier|wireguard|vpn|^(?:utun|tun|tap|docker|bridge)\d*$/i.test(name);
+        const wifi=/wi-?fi|wlan|wireless|무선/i.test(name);
+        for(const entry of entries||[]){
+            if(!entry||entry.internal||!privateAddress(entry.address))continue;
+            choices.push({address:entry.address,name,rank:virtual?2:wifi?0:1});
+        }
+    }
+    // A sorting hint, not a connectivity probe. Never replace the user's selected address.
+    choices.sort((a,b)=>a.rank-b.rank);
+    const unique=new Map();
+    for(const {address,name} of choices)if(!unique.has(address))unique.set(address,{address,name});
+    return [...unique.values()];
+}
 function interfaces(){
-    return [...new Set(Object.values(os.networkInterfaces()).flat().filter(i=>i&&!i.internal&&privateAddress(i.address)).map(i=>i.address))];
+    return networkChoices().map(item=>item.address);
 }
 function interfaceName(address){
     const names=Object.entries(os.networkInterfaces()).filter(([,items])=>items?.some(item=>item.address===address));
@@ -43,9 +59,14 @@ function createStore(dir){
     if(!Array.isArray(devices)||devices.some(d=>!deviceKinds.includes(d.kind)||!validLayout(d.mode,d.theme)||
         !/^[a-f0-9]{64}$/.test(d.hash)||!Number.isSafeInteger(d.until)))throw Error('Device settings are invalid');
     const commit=list=>{save(file,list);devices=list};
-    function add(kind,token){
+    function archived(id,kind){
+        return typeof id==='string'&&devices.find(d=>d.id===id&&d.kind===kind&&d.until<=Date.now());
+    }
+    function add(kind,token,restoreId){
         const alive=devices.filter(d=>d.until>Date.now());
         if(!deviceKinds.includes(kind)||alive.length>=12)throw Error('Device limit');
+        const previous=archived(restoreId,kind);
+        if(restoreId!==undefined&&!previous)throw Object.assign(Error('Expired profile not found'),{status:409});
         // Seed only the first choice from USB. Wireless never writes the USB files.
         let mode='A',theme='dark';
         if(kind==='iphone'||kind==='ipad'){
@@ -59,7 +80,11 @@ function createStore(dir){
             }catch{} // A missing or unavailable USB profile keeps the wireless defaults.
         }
         const data={id:crypto.randomUUID(),kind,mode,theme,size:100,face:'system',hash:digest(token),until:Date.now()+lifetime};
-        commit(alive.concat(data));
+        // Only copy presentation data. A previous registration stays expired.
+        if(previous)for(const field of ['mode','theme','size','face','favorites','boards','mac']){
+            if(previous[field]!==undefined)data[field]=structuredClone(previous[field]);
+        }
+        commit(devices.concat(data));
         return data;
     }
     function find(token){
@@ -67,21 +92,25 @@ function createStore(dir){
         const hash=digest(token);
         return devices.find(d=>d.hash===hash&&d.until>Date.now());
     }
-    function setLayout(device,mode,theme,size=device.size,face=device.face){
+    function update(device,key,expected,patch){
+        // Existing records did not have revision counters.
+        const revision=device.revisions?.[key]??0;
+        if(expected!==revision)throw Object.assign(Error('Changed since editing began'),{status:409});
+        commit(devices.map(d=>d===device?{...d,...patch,revisions:{...d.revisions,[key]:revision+1}}:d));
+        return true;
+    }
+    function setLayout(device,mode,theme,size=device.size,face=device.face,revision=0){
         if(!validLayout(mode,theme)||!validText(size,face)||!devices.includes(device))return false;
-        commit(devices.map(d=>d===device?{...d,mode,theme,size,face}:d));
-        return true;
+        return update(device,'layout',revision,{mode,theme,size,face});
     }
-    function setFavorites(device,ids,isApp){
+    function setFavorites(device,ids,isApp,revision=0){
         if(!devices.includes(device)||!Array.isArray(ids)||ids.length>16||new Set(ids).size!==ids.length||!ids.every(isApp))return false;
-        commit(devices.map(d=>d===device?{...d,favorites:ids.slice()}:d));
-        return true;
+        return update(device,'favorites',revision,{favorites:ids.slice()});
     }
-    function setBoard(device,mode,board,available){
+    function setBoard(device,mode,board,available,revision=0){
         if(!devices.includes(device)||!validLayout(mode,device.theme)||
             !require('../ui/board-model.js').valid(board,available))return false;
-        commit(devices.map(d=>d===device?{...d,boards:{...d.boards,[mode]:board}}:d));
-        return true;
+        return update(device,mode,revision,{boards:{...device.boards,[mode]:board}});
     }
     // The Mac home is independent of existing A/B/C profiles and Windows USB settings.
     function setMac(device,patch,catalog){
@@ -130,7 +159,8 @@ function createStore(dir){
     }
     function revoke(id){commit(devices.filter(d=>d.id!==id))}
     function list(){return devices.filter(d=>d.until>Date.now()).map(({id,kind,mode,theme,until})=>({id,kind,mode,theme,until}))}
-    return {add,find,setLayout,setFavorites,setBoard,setMac,restoreSharing,share,getStartup,setStartup,revoke,list};
+    function archives(){return devices.filter(d=>d.until<=Date.now()).map(({id,kind,mode,until})=>({id,kind,mode,until}))}
+    return {add,find,setLayout,setFavorites,setBoard,setMac,restoreSharing,share,getStartup,setStartup,revoke,list,archives,archived};
 }
 
 // Per-address TLS identity. Do not modify the system trust store or install a CA.
@@ -157,4 +187,4 @@ function identity(dir,address){
     }
     return {cert:pair.cert,key:pair.key,fingerprint:new crypto.X509Certificate(pair.cert).fingerprint256};
 }
-module.exports={createStore,identity,interfaces,interfaceName,startupAddress,privateAddress,secret,digest,deviceKinds,lifetime};
+module.exports={createStore,identity,interfaces,networkChoices,interfaceName,startupAddress,privateAddress,secret,digest,deviceKinds,lifetime};

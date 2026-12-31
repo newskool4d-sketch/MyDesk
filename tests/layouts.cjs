@@ -44,6 +44,8 @@ function bridge(){
         await tap('#favorites [data-commit]');
         const favSave=await p.evaluate(()=>sent.filter(m=>m.type==='favorites').at(-1));
         assert.equal(favSave.revision,'1');assert.match(favSave.id,/^calc,codex,antigravity,claude,/);
+        assert.ok(favSave.request);
+        await p.evaluate(request=>receive({type:'favoritesSaved',request,ok:true}),favSave.request);
         await p.evaluate(favorites=>receive({type:'config',full:true,theme:'dark',paths:{},bindable:[],
             displays:[{index:1,current:true}],layout:{device:'iphone',revision:'1',mode:'A',favorites}}),favSave.id);
         assert.equal(await p.locator('.key').first().getAttribute('data-launch'),'calc');

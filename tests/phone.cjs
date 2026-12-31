@@ -31,7 +31,11 @@ function readings(){
 function inspect(){
     const bad=[],zoom=parseFloat(document.documentElement.style.getPropertyValue('--ui-scale'));
     const horizontal=innerWidth>innerHeight;
-    if(document.body.scrollHeight>innerHeight+1||document.body.scrollWidth>innerWidth+1)bad.push('page scroll');
+    const turned=document.documentElement.hasAttribute('data-turn');
+    if(turned){
+        const r=document.querySelector('main').getBoundingClientRect();
+        if(Math.abs(r.width-innerWidth)>2||Math.abs(r.height-innerHeight)>2)bad.push('incomplete rotated viewport');
+    }else if(document.body.scrollHeight>innerHeight+1||document.body.scrollWidth>innerWidth+1)bad.push('page scroll');
     for(const node of document.querySelectorAll('main button,main input,.grid,.matrix,.modelLine,.periodCell,.quota,.title,.media,.reading,.resetTime,.key>span:last-child')){
         const r=node.getBoundingClientRect();
         if(!r.width)continue;
@@ -39,8 +43,8 @@ function inspect(){
         if(r.left<-1||r.right>innerWidth+1||r.top<0||r.bottom>innerHeight+1||
            node.scrollWidth>node.clientWidth+2||node.scrollHeight>node.clientHeight+3||
            control&&(r.width<43.8*zoom||r.height<43.8*zoom||
-              horizontal&&(r.left<43*zoom||innerWidth-r.right<43*zoom)||
-              !horizontal&&innerHeight/zoom>=800&&(r.top<43*zoom||innerHeight-r.bottom<32*zoom)||
+              !turned&&horizontal&&(r.left<43*zoom||innerWidth-r.right<43*zoom)||
+              !turned&&!horizontal&&innerHeight/zoom>=800&&(r.top<43*zoom||innerHeight-r.bottom<32*zoom)||
               !node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))){
             bad.push([node.className,node.innerText?.slice(0,15),...[r.x,r.y,r.width,r.height,node.scrollWidth,node.scrollHeight].map(Math.round)]);
         }
@@ -66,6 +70,131 @@ function inspect(){
             await page.waitForFunction(([w,h])=>innerWidth===w&&innerHeight===h&&
                 document.documentElement.dataset.handset===(w>h?'landscape':'portrait'),[width,height]);
         };
+        // When the driver flag is unavailable, offer a manual choice. The
+        // button may only rotate this dashboard after accepting the screen.
+        await page.setViewportSize({width:926,height:428});
+        const manual={type:'config',full:true,theme:'dark',bindable:[],paths:{},windowsRotation:false,
+            displays:[{index:1,current:true,width:2436,height:1125}],usbOffer:'아이폰 · 2436 × 1125',
+            layout:{revision:'pending',device:'pc',mode:'C'}};
+        await page.evaluate(c=>receive(c),manual);
+        assert.equal(await page.locator('[data-orientation]').count(),0);
+        await page.locator('header [data-attach-usb]').tap();
+        assert.deepEqual(await page.evaluate(()=>sent.filter(m=>m.type==='usb').pop()),
+            {type:'usb',id:'',offer:manual.usbOffer});
+        await page.evaluate(c=>receive(c),{...manual,usbOffer:null,phoneOrientation:'landscape',
+            layout:{revision:'selected',device:'iphone',mode:'C'}});
+        assert.equal(await page.locator('[data-attach-usb]').count(),0);
+        await page.locator('header [data-orientation=portrait]').tap();
+        assert.equal(await page.locator('html').getAttribute('data-handset'),'portrait');
+        await page.locator('header [data-detail=pc]').tap();
+        assert.equal(await page.locator('[data-win-orientation]').count(),0);
+        await page.locator('#info [data-orientation=landscape]').tap();
+        assert.equal(await page.locator('html').getAttribute('data-handset'),'landscape');
+        // Rotate the dashboard within a fixed display, independently of the initial orientation.
+        for(const [w,h] of [[2436,1125],[1125,2436],[667,375],[375,667]]){
+            const start=w>h?'landscape':'portrait',target=w>h?'portrait':'landscape';
+            const revision='usb-'+start;
+            const configure=async (direction,width,height,full=true)=>page.evaluate(m=>receive(m),{
+                type:'config',theme:'dark',full,bindable:[],paths:{},phoneOrientation:direction,
+                displays:[{index:2,current:true,primary:false,width,height}],
+                layout:{device:'iphone',mode:'A',size:120,revision}
+            });
+            await page.setViewportSize({width:w,height:h});
+            await configure(start,w,h);
+            await page.evaluate(readings);
+            const turn=()=>el('html').getAttribute('data-turn');
+            const check=async dir=>{
+                await page.waitForSelector('html[data-handset="'+dir+'"]');
+                assert.deepEqual(page.viewportSize(),{width:w,height:h});
+                assert.equal(await el('.signals').count(),dir==='landscape'?1:0);
+                assert.deepEqual(await page.evaluate(inspect),[],w+'x'+h+' '+dir);
+            };
+            const messages=()=>page.evaluate(()=>sent.filter(m=>m.type==='orientation').length);
+            const count=await messages();
+            await check(start);
+            assert.equal(await el('header [data-orientation]').innerText(),'회전');
+            assert.match(await el('#toast').innerText(),/아이폰을 돌린 뒤.*회전.*누르세요/);
+            assert.ok(await el('#toast').isVisible());
+            await tap('header [data-orientation="'+target+'"]');
+            assert.ok(await el('#toast').isHidden());
+            await configure(start,w,h);
+            assert.ok(await el('#toast').isHidden(),'do not repeat on config refresh');
+            const sign=Number(await turn());
+            assert.equal(Math.abs(sign),1);
+            await check(target);
+            for(const variant of ['B','C','A']){
+                await tap('header [data-mode="'+variant+'"]');
+                assert.deepEqual(await page.evaluate(inspect),[],w+'x'+h+' rotated '+variant);
+            }
+            await tap('[data-detail=pc]');
+            await tap('#info [data-action=flip]');
+            if(await el('#info').isVisible())await tap('#info [data-close]');
+            assert.equal(Number(await turn()),-sign);
+            await check(target);
+            await tap('[data-detail=pc]');
+            await tap('#info [data-orientation="'+start+'"]');
+            if(await el('#info').isVisible())await tap('#info [data-close]');
+            assert.equal(await turn(),null);
+            await check(start);
+            assert.equal(await messages(),count);
+            // Windows rotation remains a separate host request, also available outside fullscreen.
+            if(w>1000){
+                await configure(start,w,h,false);
+                assert.equal(await el('header [data-orientation]').count(),0);
+                await tap('[data-detail=pc]');
+                const selector='#info [data-win-orientation="'+target+'"]';
+                const before=await page.evaluate(()=>sent.length);
+                await tap(selector);
+                await page.evaluate(s=>document.querySelector(s)?.click(),selector);
+                assert.deepEqual(await page.evaluate(n=>sent.slice(n),before),[{type:'orientation',id:target,revision}]);
+                await configure(target,h,w);
+                await resize(h,w);
+                await page.evaluate(()=>receive({type:'orientationResult',message:''}));
+                if(await el('#info').isVisible())await tap('#info [data-close]');
+                await tap('header [data-orientation="'+start+'"]');
+                await configure(start,w,h);
+                assert.equal(await turn(),null);
+                await resize(w,h);
+            }
+            await tap('header [data-orientation="'+target+'"]');
+            await page.evaluate(()=>receive({type:'config',theme:'dark',full:false,bindable:[],paths:{},
+                displays:[{index:0,current:true,primary:true}],layout:{device:'pc',revision:'desktop',mode:'A'}}));
+            assert.equal(await turn(),null);
+            assert.equal(await el('header [data-orientation]').count(),0);
+        }
+        // The device and saved profile stay the same while spacedesk resizes the desktop.
+        const savedLayouts=()=>page.evaluate(()=>sent.filter(m=>m.type==='layout').length);
+        const beforeResizing=await savedLayouts();
+        for(const device of ['iphone','pc']){
+            const layout={device,revision:'rotation',mode:'B',forcePhone:device==='pc'};
+            await page.evaluate(layout=>receive({type:'config',theme:'dark',full:true,
+                displays:[{index:2,current:true}],bindable:[],paths:{},layout}),layout);
+            assert.equal(await el('header [data-orientation]').count(),0);
+            await page.evaluate(readings);
+            for(const [width,height] of [[375,667],[667,375],[360,720],[720,360],[2436,1125],[1125,2436],[2436,1125],[428,926]]){
+                await page.setViewportSize({width,height});
+                await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+                const wide=width>height;
+                assert.equal(await el('html').getAttribute('data-handset'),wide?'landscape':'portrait',
+                    device+' '+width+'x'+height);
+                assert.equal(await el('.signals').count(),wide?1:0);
+                assert.equal(await el('[data-mode][aria-pressed=true]').getAttribute('data-mode'),'B');
+                assert.equal(await el('html').getAttribute('data-theme'),'dark');
+                assert.deepEqual(await page.evaluate(inspect),[],device+' '+width+'x'+height);
+                if(width===2436||height===2436){
+                    await page.evaluate(({width,height,layout})=>receive({type:'config',theme:'dark',full:true,
+                        displays:[{index:2,current:true,width,height,primary:false}],bindable:[],paths:{},layout}),
+                        {width,height,layout});
+                    await tap('[data-detail=pc]');
+                    assert.equal(await el('#info [data-orientation]').count(),0);
+                    assert.ok((await el('#info').innerText()).includes((wide?'가로':'세로')+' · '+width+' × '+height));
+                    await tap('[data-action=refit]');
+                    assert.equal(await page.evaluate(()=>sent.at(-1).type),'refit');
+                    assert.deepEqual(await page.evaluate(inspect),[]);
+                }
+            }
+            assert.equal(await savedLayouts(),beforeResizing);
+        }
         await page.evaluate(()=>receive({type:'config',theme:'light',full:true,displays:[{index:1,current:true}],bindable:[],paths:{}}));
         for(const theme of ['light','dark']){
             if(theme==='dark')await tap('[data-theme-switch]');

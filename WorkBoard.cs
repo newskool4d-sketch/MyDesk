@@ -27,7 +27,7 @@ namespace MyDesk
             {
                 var g=e.Graphics;
                 g.SmoothingMode=SmoothingMode.AntiAlias;
-                var area=Rectangle.Inflate(ClientRectangle,-1,-1);
+                var area=Rectangle.Inflate(board.Canvas(g,ClientSize),-1,-1);
                 board.Box(g,area,Focused && ShowFocusCues?board.soft:board.card,13,true);
                 board.Line(g,Text,area,14,board.ink,true,true);
             }
@@ -42,6 +42,7 @@ namespace MyDesk
         readonly Func<string> launch;
         readonly Func<IntPtr,int,string,TaskSnapshot> scan;
         readonly LivePreview preview=new LivePreview();
+        readonly int turn;
         readonly Timer refresh=new Timer {Interval=1700};
         readonly List<KeyValuePair<Rectangle,Action>> hits=new List<KeyValuePair<Rectangle,Action>>();
         readonly Dictionary<IntPtr,TaskSnapshot> snapshots=new Dictionary<IntPtr,TaskSnapshot>();
@@ -56,8 +57,9 @@ namespace MyDesk
         static readonly System.Threading.SemaphoreSlim scanSlots=new System.Threading.SemaphoreSlim(2);
         internal bool PreviewActive { get; private set; }
         internal WorkBoard(string app,Func<List<Item>> list,Func<string> launch,
-            Func<IntPtr,int,string,TaskSnapshot> scan, bool dark = false)
+            Func<IntPtr,int,string,TaskSnapshot> scan, bool dark = false, int turn = 0)
         {
+            this.turn=turn==1 || turn==-1?turn:0;
             mist=dark?Color.FromArgb(11,16,26):Color.FromArgb(241,244,248);
             card=dark?Color.FromArgb(24,34,50):Color.White;
             ink=dark?Color.FromArgb(240,245,255):Color.FromArgb(22,35,56);
@@ -73,7 +75,8 @@ namespace MyDesk
             quietDot=dark?Color.FromArgb(128,149,175):Color.FromArgb(169,181,201);
             track=dark?rule:mist;
             model=dark?Color.FromArgb(106,216,188):Color.FromArgb(20,163,128);
-            // Only the frame is painted here. DWM owns the actual source window image.
+            // Native orientation uses a DWM thumbnail. A rotated board draws
+            // the preview and its frame into the same logical canvas.
             frameBackground=dark?Color.FromArgb(19,29,45):ink;
             frameText=dark?ink:Color.White;
             frameCaption=dark?muted:Color.FromArgb(201,215,236);
@@ -117,6 +120,7 @@ namespace MyDesk
                 preview.Dispose(); zoom=false; offset=0;lastScan=DateTime.MinValue;
             }
             selected=active??windows.FirstOrDefault();
+            if(turn!=0)preview.RefreshFrame(selected,Invalidate);
             if(app=="antigravity" && recent!=null && (DateTime.UtcNow-quotaCheck).TotalSeconds>=3)
                 ReadModels();
             if(zoom && (selected==null || selected.Minimized))zoom=false;
@@ -196,6 +200,7 @@ namespace MyDesk
         {
             if(windows.Count<2) return;
             selected=windows[(windows.IndexOf(selected)+delta+windows.Count)%windows.Count];
+            if(turn!=0)preview.RefreshFrame(selected,Invalidate);
             offset=0;message="";zoom=false;
             lastScan=DateTime.MinValue;
             if(recent==null) Scan(selected);
@@ -219,7 +224,25 @@ namespace MyDesk
 
         internal void GoBack(){if(zoom) Toggle();else Close();}
         void Toggle(){zoom=!zoom;Invalidate();}
-        void Hit(Rectangle box,Action action){hits.Add(new KeyValuePair<Rectangle,Action>(box,action));}
+        // Match dashboard.css: +1 is clockwise in the original USB stream.
+        // DWM, child windows and mouse events all use physical coordinates.
+        internal static Rectangle Physical(Rectangle box,Size size,int turn)
+        {
+            if(turn==1)return new Rectangle(size.Width-box.Bottom,box.Left,box.Height,box.Width);
+            if(turn==-1)return new Rectangle(box.Top,size.Height-box.Right,box.Height,box.Width);
+            return box;
+        }
+        Rectangle Canvas(Graphics g,Size size)
+        {
+            if(turn==0)return new Rectangle(Point.Empty,size);
+            g.TranslateTransform(turn==1?size.Width:0,turn==-1?size.Height:0);
+            g.RotateTransform(turn*90);
+            return new Rectangle(0,0,size.Height,size.Width);
+        }
+        void Hit(Rectangle box,Action action)
+        {
+            hits.Add(new KeyValuePair<Rectangle,Action>(Physical(box,ClientSize,turn),action));
+        }
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
@@ -247,12 +270,26 @@ namespace MyDesk
                 if(edge)using(var pen=new Pen(rule,Math.Max(1f,scale*.8f)))g.DrawPath(pen,path);
             }
         }
-        void Line(Graphics g,string text,Rectangle r,int pixels,Color color,bool bold=false,bool center=false)
+        void Line(Graphics g,string text,Rectangle r,int pixels,Color color,bool bold=false,bool center=false,bool wrap=false)
         {
             if(r.Width<=0 || r.Height<=0)return;
-            using(var font=new Font("맑은 고딕",U(pixels),bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g,text??"",font,r,color,TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|
-                    TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|(center?TextFormatFlags.HorizontalCenter:TextFormatFlags.Left));
+            using(var font=new Font("맑은 고딕",Math.Max(1,U(pixels)),bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)){
+                if(turn==0) {
+                    var flags=wrap?TextFormatFlags.WordBreak:TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|
+                        TextFormatFlags.VerticalCenter|(center?TextFormatFlags.HorizontalCenter:TextFormatFlags.Left);
+                    TextRenderer.DrawText(g,text??"",font,r,color,TextFormatFlags.NoPrefix|flags);
+                } else {
+                    // GDI TextRenderer ignores a rotated Graphics transform.
+                    using(var brush=new SolidBrush(color))
+                    using(var fmt=new StringFormat()){
+                        fmt.Alignment=center?StringAlignment.Center:StringAlignment.Near;
+                        fmt.LineAlignment=wrap?StringAlignment.Near:StringAlignment.Center;
+                        if(!wrap)fmt.FormatFlags=StringFormatFlags.NoWrap;
+                        fmt.Trimming=StringTrimming.EllipsisCharacter;
+                        g.DrawString(text??"",font,brush,r,fmt);
+                    }
+                }
+            }
         }
         void Button(Graphics g,Rectangle r,string name,Action action,bool primary=false)
         {
@@ -325,19 +362,21 @@ namespace MyDesk
                 Chevron(g,new Rectangle(r.Right-m-btn,top,btn,btn),true,()=>SelectNext(1));
             }
             var image=new Rectangle(r.Left+U(10),r.Top+U(61),r.Width-U(20),r.Height-U(113));
-            PreviewActive=preview.Show(Handle,win,image);
+            PreviewActive=turn==0?preview.Show(Handle,win,image):preview.DrawFrame(g,win,image);
             if(PreviewActive) Hit(image,Toggle);
             else {
                 int mid=r.Top+r.Height/2;
                 Box(g,new Rectangle(r.Left+r.Width/2-U(30),mid-U(55),U(60),U(60)),markTile,18);
                 Mark(g,r.Left+r.Width/2-U(19),mid-U(44),U(38));
-                string main=win==null?"열린 작업창이 없습니다":win.Minimized?"이 창은 최소화되어 있습니다":"미리보기를 열 수 없습니다";
+                string main=win==null?"열린 작업창이 없습니다":win.Minimized?"이 창은 최소화되어 있습니다":
+                    preview.Loading?"미리보기를 불러오는 중입니다":"미리보기를 열 수 없습니다";
                 Line(g,main,new Rectangle(r.Left,mid+U(10),r.Width,U(36)),17,frameText,true,true);
             }
             int y=r.Bottom-U(48);
             var dot=PreviewActive?Color.FromArgb(95,225,177):Color.FromArgb(151,166,191);
             Box(g,new Rectangle(r.X+m,y+U(19),U(8),U(8)),dot,4);
-            string caption=PreviewActive?"실시간 미리보기":win==null?"앱 실행 후 자동 연결":"PC에서 창을 열어 주세요";
+            string caption=PreviewActive?(turn==0?"실시간 미리보기":"미리보기 · 주기적 갱신"):win==null?"앱 실행 후 자동 연결":
+                preview.Loading?"확인 중":turn!=0&&!win.Minimized?"기본 방향에서 다시 확인하세요":"PC에서 창을 열어 주세요";
             if(PreviewActive && snap!=null && snap.Status=="진행 중" && snap.Since!=default(DateTime)) {
                 var span=DateTime.UtcNow-snap.Since;
                 caption+="    ·    진행 중  "+((int)Math.Max(0,span.TotalMinutes)).ToString("00")+":"+Math.Max(0,span.Seconds).ToString("00");
@@ -353,20 +392,21 @@ namespace MyDesk
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if(closed || ClientSize.Width<300 || ClientSize.Height<350)return;
+            hits.Clear();
+            if(closed)return;
             var g=e.Graphics;
             g.SmoothingMode=SmoothingMode.AntiAlias;
-            hits.Clear();
-            int w=ClientSize.Width,h=ClientSize.Height;
-            bool narrow=w<.96*h || w<680;
-            // Layout in physical pixels, matching the WebView phone proportions.
-            bool landscape=w>=736 && (h<=490 || (w>=h*1.9 && w<=h*2.32));
+            var areaSize=Canvas(g,ClientSize);
+            int w=areaSize.Width,h=areaSize.Height;
+            if(w<240 || h<240)return;
+            bool landscape=turn!=0?w>h:w>=736 && (h<=490 || (w>=h*1.9 && w<=h*2.32));
+            bool narrow=!landscape && (w<.96*h || w<680);
             bool portrait=narrow && h>=w*1.85;
-            scale=Math.Max(.77f,landscape?Math.Min(w/926f,h/428f):
-                Math.Min(w/(narrow?428f:1194f),h/(narrow?926f:834f)));
+            scale=landscape?Math.Min(w/926f,h/428f):
+                Math.Max(turn!=0?0f:.77f,Math.Min(w/(narrow?428f:1194f),h/(narrow?926f:834f)));
             int m=U(landscape?50:narrow?13:24),gap=U(landscape?12:16),btn=U(48);
             int b=U(narrow?86:128),y=U(landscape?6:portrait?47:narrow?16:24);
-            var homeBounds=new Rectangle(m,y,b,btn);
+            var homeBounds=Physical(new Rectangle(m,y,b,btn),ClientSize,turn);
             if(home.Bounds!=homeBounds)home.Bounds=homeBounds;
             string back=narrow?"‹  홈":"‹  MyDesk";
             if(home.Text!=back) home.Text=back;
@@ -441,8 +481,7 @@ namespace MyDesk
                 var info=recent!=null?historyNote:selected==null?"앱을 열면 이곳에 작업이 표시됩니다.":selected.Minimized?
                     "PC에서 창을 복원하면 목록을 다시 읽습니다.":snap==null?"작업 목록을 확인하고 있습니다.":
                     "앱에 표시된 대화 목록을 찾지 못했습니다. PC에서 사이드바를 열어 주세요.";
-                using(var font=new Font("맑은 고딕",U(14),FontStyle.Regular,GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(g,info,font,new Rectangle(x+U(4),y+U(16),width-U(8),Math.Max(1,r.Bottom-y-m)),muted,TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
+                Line(g,info,new Rectangle(x+U(4),y+U(16),width-U(8),Math.Max(1,r.Bottom-y-m-U(16))),14,muted,false,false,true);
                 return;
             }
             int room=r.Bottom-y-m;
